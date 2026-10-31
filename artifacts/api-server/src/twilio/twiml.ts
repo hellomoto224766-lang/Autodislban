@@ -36,7 +36,7 @@ export const LISTEN = {
 } as const;
 
 export interface StepTwimlParams {
-  /** Extensión / número que se marca (después de presionar 3, si aplica). */
+  /** Extensión / número que se marca (después de presionar 2, si aplica). */
   extension: string;
   /**
    * Si la contestadora pide token. En ese caso el flujo es: marcar 2, meter un
@@ -47,7 +47,7 @@ export interface StepTwimlParams {
   /** Clave de acceso del IVR (ej: 240200). */
   accessCode: string;
   /**
-   * Índice del paso a ejecutar. El paso 0 (el "3" del menú) se manda YA, sin
+   * Índice del paso a ejecutar. El paso 0 (el "2" del menú) se manda YA, sin
    * escuchar nada antes — confirmado en una llamada real que el colector de
    * tonos del menú principal está armado desde que conecta la llamada.
    */
@@ -93,8 +93,8 @@ export function seededDigits(seed: string, index: number, n: number): string {
  * Devuelve la lista ORDENADA de respuestas (tonos) a enviar. El orden es el
  * pedido por el usuario:
  *
- *   sin token: 3 → número → clave de acceso → 1,1
- *   con token: 3 → número → 2 → [azar] → [azar] → clave de acceso → 1,1
+ *   sin token: 2 → número → clave de acceso → 1,1
+ *   con token: 2 → número → 2 → [azar] → [azar] → clave de acceso → 1,1
  *
  * En el flujo con token se marca 2 y luego un número al azar dos veces; la
  * contestadora los rechaza y dice "no podemos continuar sin una respuesta
@@ -102,7 +102,7 @@ export function seededDigits(seed: string, index: number, n: number): string {
  *
  * La mayoría de las respuestas esperan a que la contestadora termine de
  * hablar antes de enviarse (ver `buildStepTwiml`/`listenThen`). Dos son
- * EXCEPCIÓN, confirmada por el usuario en una llamada real: el "3" inicial se
+ * EXCEPCIÓN, confirmada por el usuario en una llamada real: el "2" inicial se
  * manda apenas conecta la llamada, sin esperar a que termine el saludo (el
  * colector de tonos del menú ya está armado desde el arranque); y los dos "1"
  * finales se mandan juntos, sin esperar entre uno y otro, apenas la
@@ -117,13 +117,13 @@ export function buildResponses(
   seed: string,
 ): string[][] {
   const responses: string[][] = [];
-  responses.push(["3"]);
+  responses.push(["2"]);
   responses.push([extension]);
   if (includeToken) {
     // Marcar 2 y meter un número al azar dos veces (se rechazan a propósito).
     // Los dígitos son deterministas por llamada (semilla + índice del paso).
     responses.push(["2"]);
-    responses.push([seededDigits(seed, 3, RANDOM_TOKEN_LENGTH)]);
+    responses.push([seededDigits(seed, 2, RANDOM_TOKEN_LENGTH)]);
     responses.push([seededDigits(seed, 4, RANDOM_TOKEN_LENGTH)]);
   }
   responses.push([accessCode]);
@@ -138,10 +138,10 @@ export function buildResponses(
  * seguir hasta que diga "no podemos continuar sin una respuesta válida" y recién
  * ahí capturar la clave de acceso.
  *
- * Layout con token: [0]=3 [1]=número [2]=2 [3]=azar [4]=azar [5]=clave …
+ * Layout con token: [0]=2 [1]=número [2]=2 [3]=azar [4]=azar [5]=clave …
  */
 export function isTokenRetryStep(step: number, includeToken: boolean): boolean {
-  return includeToken && step >= 3 && step <= 5;
+  return includeToken && step >= 2 && step <= 5;
 }
 
 /**
@@ -218,7 +218,7 @@ export function listenThen(
 /**
  * Genera el TwiML de UN paso de la llamada adaptativa.
  *
- * - El paso 0 (llamada recién conectada) manda el "3" del menú de inmediato,
+ * - El paso 0 (llamada recién conectada) manda el "2" del menú de inmediato,
  *   sin escuchar nada antes.
  * - Si la contestadora dijo "inválido" (típicamente tras el número) → colgar.
  * - En otro caso: enviar los tonos de este paso y, o bien escuchar el siguiente
