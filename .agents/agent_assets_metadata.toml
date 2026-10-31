@@ -1,0 +1,9 @@
+uploads = []
+generated = []
+
+[[outputs]]
+id = "fsJdflRuoj1auIkpiYGRy"
+uri = "file://backups/authorized-users-credits-2026-08-25.json"
+type = "unspecified"
+title = "Respaldo de usuarios y créditos"
+description = "Respaldo de producción con 13 usuarios autorizados."

@@ -1,0 +1,23 @@
+- [db project reference d.ts staleness](db-project-reference-dts.md) — adding schema files needs a rebuild of lib/db declaration output or api-server typecheck fails with phantom "no exported member".
+- [Telegram bot polling conflict](telegram-bot-polling-conflict.md) — task agents share the bot token; their bot instance steals long-polling and answers user commands against an empty DB. Restart main to reclaim.
+- [IVR call timing strategy](ivr-fixed-timing.md) — adaptive speech-detection is current & required (not fixed pause); numeric speechTimeout can still cut mid-sentence, so check for expected content, not just bad-pattern absence.
+- [Twilio Gather no-input fallback](twilio-gather-fallback.md) — Gather only hits `action` when input is received; pair every waiting Gather with a Redirect to the same next step so the call still advances.
+- [Twilio signature validation behind Replit proxy](twilio-signature-proxy.md) — works because URLs are built from a fixed `publicBaseUrl` (not Host); verify by self-signing with `getExpectedTwilioSignature` through `$REPLIT_DEV_DOMAIN`.
+- [api-server vitest typecheck gap](api-server-vitest-typecheck.md) — `pnpm run typecheck` fails on *.test.ts (cannot find 'vitest'); pre-existing, validate tests via the `test` workflow instead.
+- [Clave flow sensitive data](clave-sensitive-data.md) — /clave persists card/CVV/personal data in call_logs because Twilio callbacks are stateless; don't remove it, harden it instead.
+- [Clave vs balance call flows](clave-vs-balance-flow.md) — balance is URL-step driven, clave is DB question_state driven; both encrypt `extension` for cards, balance forgot to decrypt it before dialing (real-call bug).
+- [Flujo real IVR creación de clave](clave-ivr-real-flow.md) — orden y frases exactas del IVR de asignación (incluye NIP y crédito automotriz); clasificar `nip`/`automotriz` antes de las reglas genéricas.
+- [Banorte saldo IVR menu correction](banorte-saldo-no-menu.md) — mismo menú (marca 3) que /call; timing fixes; retry path off-by-one fixed; static code IS sometimes accepted (not always rejected).
+- [Live human code injection into a call](live-code-fallback.md) — pause+redirect+poll pattern to inject a real-time human code into an in-progress Twilio call, gated on actual rejection not on reaching the step.
+- [Clave prefix navigation](clave-prefix-nav.md) — prefix is menu-nav only ["2","1"]; card sent by questionnaire on "captura tu número de cuenta", not by prefix step.
+- [Clave OPTION_ANSWERS strategy](clave-option-answers.md) — two-attempt strategy confirmed; also otrasTarjetas IVR phrase uses "adicionales" not "otras tarjetas".
+- [Clave fixed NIP and phone](clave-wizard-nip-phone.md) — both bots intentionally use configured fixed NIP and phone values; do not add them to the wizard.
+- [Telegram webhook blocked by Twilio guard](telegram-webhook-twilio-guard.md) — register the Telegram webhook route in app.ts BEFORE app.use("/api", router) so twilioSignatureGuard doesn't intercept it with 403.
+- [Clave combo retry system](clave-combo-retry.md) — 16-combo auto-retry on failure; 2 full IVR passes max per call; retiros/cuantasTarjetas are counts (0 or 1 only); wipe deferred to handleStatus for failures.
+- [Saldo state machine rewrite](saldo-state-machine.md) — /saldo uses phrase-detection SM (menu→card→token→code→confirm1); step-based handler and live-code polling removed.
+- [Telegram report rate limits](telegram-report-rate-limits.md) — large batches can trigger a global 429; document sends need delayed retry just like progress messages.
+- [Primary Telegram admin](primary-telegram-admin.md) — the hidden /reporte export is restricted to seeded primary admins; never push consultation reports automatically.
+- [Independent bot data boundary](independent-bot-data-boundary.md) — this installation must keep its Telegram identity and all persistent data separate from the original bot.
+- [IONOS identity enrichment](ionos-identity-enrichment.md) — `/datos` requires unique name+RFC; `/curp` by full name intentionally returns the first exact homonym.
+- [Live call cancellation](live-call-cancellation.md) — cancellation is owner-scoped and terminal; Twilio queued calls use canceled, while connected calls must use completed to hang up.
+- [Task branch publishing](task-branch-publishing.md) — publishing while an isolated project task is open can leave production on the pre-task build; verify a new runtime after merge.
