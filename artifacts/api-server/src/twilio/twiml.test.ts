@@ -113,7 +113,7 @@ describe("buildStepTwiml - colgar si la contestadora dice inválido", () => {
 
 describe("buildStepTwiml - final de la secuencia", () => {
   it("tras la última respuesta manda los dos '1' juntos (sin escucha entre ambos), deja la línea abierta para grabar y cuelga", () => {
-    // Sin token: [3, ext, clave, "1,1"] → último índice = 3.
+    // Sin token: [2, ext, clave, "1,1"] → último índice = 3.
     const xml = build({ step: 3, includeToken: false, speechResult: "ok" });
     expect(count(xml, /<Play digits="1"/g)).toBe(2);
     expect(xml).not.toContain("<Gather");

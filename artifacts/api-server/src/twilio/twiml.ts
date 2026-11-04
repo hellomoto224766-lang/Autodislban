@@ -40,7 +40,7 @@ import { createHash } from "node:crypto";
     } as const;
     
     export interface StepTwimlParams {
-     /** Extensión / número que se marca (después de presionar 3, si aplica). */
+     /** Extensión / número que se marca (después de presionar 2, si aplica). */
      extension: string;
      /**
     
@@ -53,7 +53,7 @@ import { createHash } from "node:crypto";
      accessCode: string;
      /**
     
-     * Índice del paso a ejecutar. El paso 0 (el "3" del menú) se manda YA, sin
+     * Índice del paso a ejecutar. El paso 0 (el "2" del menú) se manda YA, sin
      * escuchar nada antes — confirmado en una llamada real que el colector de
      * tonos del menú principal está armado desde que conecta la llamada.
      */
