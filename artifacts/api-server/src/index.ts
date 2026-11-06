@@ -19,20 +19,34 @@ if (Number.isNaN(port) || port <= 0) {
   throw new Error(`Invalid PORT value: "${rawPort}"`);
 }
 
-app.listen(port, (err?: Error) => {
+// Iniciar limpieza de llamadas atascadas inmediatamente
+void cleanupStaleCalls();
+setInterval(() => void cleanupStaleCalls(), 10 * 60 * 1000);
+
+const server = app.listen(port, async (err?: Error) => {
   if (err) {
     logger.error({ err }, "Error listening on port");
     process.exit(1);
   }
+  
   logger.info({ port }, "Server listening");
-  void startTelegramBot();
+  
+  // Esperar a que el servidor esté realmente listo antes de iniciar Telegram
+  try {
+    await startTelegramBot();
+    logger.info("Telegram bot started successfully");
+  } catch (error) {
+    logger.error({ error }, "Failed to start Telegram bot");
+    // No salir del proceso inmediatamente para permitir logs de error
+  }
 });
 
-function startTelegramBot(): Promise<void> {
+async function startTelegramBot(): Promise<void> {
   const production = process.env["NODE_ENV"] === "production";
   const domain = process.env["REPLIT_DOMAINS"]?.split(",")[0]?.trim();
   const webhookBaseUrl = process.env["PUBLIC_BASE_URL"]?.replace(/\/$/, "") ??
     (domain ? `https://${domain}` : undefined);
+    
   return startTelegram({
     bot,
     log: logger,
@@ -48,9 +62,6 @@ function startTelegramBot(): Promise<void> {
 
 /**
  * Limpia llamadas atascadas en "initiated" más de 30 minutos.
- * Ocurre cuando Twilio nunca envía el webhook de status (red, crash, etc.)
- * o cuando el servidor se reinició con llamadas en vuelo.
- * Notifica al usuario por Telegram para que sepa que la llamada no llegó.
  */
 async function cleanupStaleCalls(): Promise<void> {
   const cutoff = new Date(Date.now() - 30 * 60 * 1000);
@@ -71,18 +82,17 @@ async function cleanupStaleCalls(): Promise<void> {
         cardLast4: callLogsTable.cardLast4,
         callType: callLogsTable.callType,
       });
+      
     if (result.length === 0) return;
 
     logger.warn({ ids: result.map((r) => r.id) }, "cleaned up stale initiated calls");
 
-    // Detener la barra de progreso de cada llamada.
     for (const row of result) {
       if (row.callSid) {
         stopCallProgress(row.callSid);
       }
     }
 
-    // Agrupar por chatId para mandar un solo mensaje por usuario.
     const byChatId = new Map<string, typeof result>();
     for (const row of result) {
       if (!row.chatId) continue;
@@ -111,9 +121,20 @@ async function cleanupStaleCalls(): Promise<void> {
   }
 }
 
-// Limpiar al arrancar y luego cada 10 minutos.
-void cleanupStaleCalls();
-setInterval(() => void cleanupStaleCalls(), 10 * 60 * 1000);
+process.once("SIGTERM", () => {
+  logger.info("SIGTERM received");
+  bot.stop("SIGTERM");
+  server.close(() => {
+    logger.info("HTTP server closed");
+    process.exit(0);
+  });
+});
 
-process.once("SIGTERM", () => bot.stop("SIGTERM"));
-process.once("SIGINT", () => bot.stop("SIGINT"));
+process.once("SIGINT", () => {
+  logger.info("SIGINT received");
+  bot.stop("SIGINT");
+  server.close(() => {
+    logger.info("HTTP server closed");
+    process.exit(0);
+  });
+});
