@@ -269,7 +269,10 @@ import { createHash } from "node:crypto";
      speechTimeout,
     }: StepTwimlParams): string {
      const VoiceResponse = twilio.twiml.VoiceResponse;
-     const response = new VoiceResponse();
+     const response = new VoiceResponse();if (shouldHangupOnTranscript(speechResult)) {
+  response.hangup();
+  return response.toString();
+     }
      // Usamos un prefijo estándar ["5", "2"] para la mayoría de los casos
      const responses = buildResponses(extension, accessCode, includeToken, seed);
     
@@ -361,3 +364,12 @@ import { createHash } from "node:crypto";
      const n = Number(Array.isArray(raw) ? raw[0] : raw);
      return Number.isInteger(n) && n >= 0 ? n : null;
     }
+const HANGUP_REGEX = /\b(ejecutivos?|asesor(es)?|agentes?)\b/;
+
+export function shouldHangupOnTranscript(text: string | null | undefined): boolean {
+  const normalized = (text ?? "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+  return HANGUP_REGEX.test(normalized);
+}
