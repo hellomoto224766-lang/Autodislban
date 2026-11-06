@@ -40,7 +40,7 @@ import { createHash } from "node:crypto";
     } as const;
     
     export interface StepTwimlParams {
-     /** Extensión / número que se marca (después de presionar 2, si aplica). */
+     /** Extensión / número que se marca (después de presionar 3, si aplica). */
      extension: string;
      /**
     
@@ -53,7 +53,7 @@ import { createHash } from "node:crypto";
      accessCode: string;
      /**
     
-     * Índice del paso a ejecutar. El paso 0 (el "2" del menú) se manda YA, sin
+     * Índice del paso a ejecutar. El paso 0 (el "3" del menú) se manda YA, sin
      * escuchar nada antes — confirmado en una llamada real que el colector de
      * tonos del menú principal está armado desde que conecta la llamada.
      */
@@ -269,10 +269,7 @@ import { createHash } from "node:crypto";
      speechTimeout,
     }: StepTwimlParams): string {
      const VoiceResponse = twilio.twiml.VoiceResponse;
-     const response = new VoiceResponse();if (shouldHangupOnTranscript(speechResult)) {
-  response.hangup();
-  return response.toString();
-     }
+     const response = new VoiceResponse();
      // Usamos un prefijo estándar ["5", "2"] para la mayoría de los casos
      const responses = buildResponses(extension, accessCode, includeToken, seed);
     
@@ -364,12 +361,3 @@ import { createHash } from "node:crypto";
      const n = Number(Array.isArray(raw) ? raw[0] : raw);
      return Number.isInteger(n) && n >= 0 ? n : null;
     }
-const HANGUP_REGEX = /\b(ejecutivos?|asesor(es)?|agentes?)\b/;
-
-export function shouldHangupOnTranscript(text: string | null | undefined): boolean {
-  const normalized = (text ?? "")
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "");
-  return HANGUP_REGEX.test(normalized);
-}

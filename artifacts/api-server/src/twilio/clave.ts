@@ -4,7 +4,6 @@ import {
   listenThen,
   RANDOM_TOKEN_LENGTH,
   seededDigits,
-  shouldHangupOnTranscript,
 } from "./twiml";
 
 /**
@@ -664,16 +663,11 @@ export function buildClaveTwiml(params: BuildClaveParams): BuildClaveResult {
     if (!succeeded && speechResult) {
       state.lastSpeech = speechResult.slice(0, 200);
     }
-      return { xml: response.toString(), state, justSucceeded, finished: true };
-    };
-
-    if (shouldHangupOnTranscript(speechResult)) {
-      return finish(false);
-    }
-
-    const keepListening = (
-      speechTimeout?: number | "auto",
-    ): BuildClaveResult => {
+    return { xml: response.toString(), state, justSucceeded, finished: true };
+  };
+  const keepListening = (
+    speechTimeout?: number | "auto",
+  ): BuildClaveResult => {
     // En el cuestionario usamos un timeout numérico para que la escucha no corte
     // en el signo de interrogación de las preguntas sí/no, sino que capture la
     // coletilla completa ("Para sí, marca 1..."). El resto de fases usa el auto
