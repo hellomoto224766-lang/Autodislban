@@ -453,7 +453,7 @@ export function isTransferPhrase(speech: string): boolean {
   // No se requiere verbo de conexión: si el IVR nombra a un ejecutivo o asesor
   // en cualquier contexto (cola de espera, bloqueo, no respuesta) es señal de
   // transferencia real y el bot no puede hablar con una persona.
-  if (/asesor|ejecutiv|operador|representante|agente/.test(s)) return true;
+  if (/asesor|ejecutivo|operador|representante|agente/.test(s)) return true;
   return false;
 }
 
