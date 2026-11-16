@@ -655,7 +655,7 @@ function playOptionDigits(
   speechResult: string,
 ): void {
   if (key === "otrasTarjetas") {
-    response.play({ digits: `wwww${digits}` });
+      response.play({ digits: `wwww${digits}` });
     return;
   }
   const heardOptions = OPTION_CUE.test((speechResult ?? "").toLowerCase());
@@ -957,10 +957,10 @@ export function buildClaveTwiml(params: BuildClaveParams): BuildClaveResult {
           ? inputs.expiry
           : inputs.cvv;
     if (key === "card") {
-      // La escucha adaptativa puede cortar antes de que el banco termine el
-      // prompt. La copia original funcional esperaba 3 s para que su colector
-      // DTMF estuviera abierto antes de enviar los 16 dígitos.
-      response.play({ digits: `wwwwww${digits}` });
+      // Primer envío: 3 s para que el IVR abra su colector tras el prompt.
+      // Reintento: el IVR ya está repitiendo con el colector abierto, así que
+      // 3 s caen tarde y se comen dígitos → "número de cuenta inválido".
+      response.play({ digits: `${n > 0 ? "wwww" : "wwwwww"}${digits}` });
     } else {
       playDigits(response, digits, key, n);
     }

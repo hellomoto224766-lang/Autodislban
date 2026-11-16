@@ -267,6 +267,7 @@ async function handleTwiml(req: Request, res: Response): Promise<void> {
       {
         id: log.id,
         speech: speechResult.slice(0, 200),
+        card4: inputs.card.slice(-4),
         phase: result.state.phase,
         qcount: result.state.qcount,
         attempts: result.state.attempts,
