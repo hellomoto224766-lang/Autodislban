@@ -138,13 +138,19 @@ export function buildSaldoTwiml(params: {
   };
 
   const pressThree = (): void => {
+    delete state.pendingSaldoText;
     response.play({ digits: "wwwww3" });
     state.phase = "after3";
     listen(15);
   };
 
   const captureBalance = (s: string): boolean => {
-    const full = `${state.pendingSaldoText ?? ""} ${s}`.trim();
+    // El IVR puede partir la cifra: "es de 145.158" y luego "14 centavos...".
+    // Si el fragmento arranca con los centavos se unen como "y 14 centavos"
+    // y se corta el resto (pago minimo, fecha limite).
+    const centsHead = /^(\d{1,2})\s*centavos/i.exec(s.trim());
+    const piece = centsHead ? `y ${centsHead[1]} centavos` : s;
+    const full = `${state.pendingSaldoText ?? ""} ${piece}`.trim();
     if (extractAmount(full) !== null) {
       state.balanceText = full;
       delete state.pendingSaldoText;

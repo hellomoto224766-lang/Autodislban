@@ -83,7 +83,9 @@ export function extractAmount(phrase: string): string | null {
   if (isNaN(pesoInt)) return null;
 
   // Centavos: quedarse solo con los primeros 2 dígitos para ignorar ruido.
-  const rawCents = m[2]?.trim().replace(/\s+/g, "") ?? "";
+  // Si el IVR dicto los centavos en el fragmento siguiente, se buscan ahi.
+  const centsFromPhrase = /(\d{1,2})\s*centavos/i.exec(phrase)?.[1];
+  const rawCents = m[2]?.trim().replace(/\s+/g, "") ?? centsFromPhrase ?? "";
   const cents = rawCents.slice(0, 2);
 
   return cents ? "$" + addThousandsSep(pesoInt) + "." + cents : "$" + addThousandsSep(pesoInt);
