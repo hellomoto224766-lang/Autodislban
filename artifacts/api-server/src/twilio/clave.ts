@@ -1028,6 +1028,19 @@ export function buildClaveTwiml(params: BuildClaveParams): BuildClaveResult {
     state.failReason = "question_attempts_exhausted";
     return finish(false);
   }
+  // El IVR puede meter dos preguntas si/no en el mismo bloque (compra y
+  // automotriz). Hay que contestar ambas, en orden, con el valor del combo.
+  const hasCompra = /compra|consumo/.test(sr);
+  const hasAuto = /automotriz/.test(sr);
+  if (hasCompra && hasAuto) {
+    const compraVal = state.combo?.["compra"] ?? OPTION_ANSWERS.compra[0];
+    const autoVal = state.combo?.["automotriz"] ?? OPTION_ANSWERS.automotriz[0];
+    response.play({ digits: `ww${compraVal}ww${autoVal}` });
+    state.attempts["compra"] = (state.attempts["compra"] ?? 0) + 1;
+    state.attempts["automotriz"] = (state.attempts["automotriz"] ?? 0) + 1;
+    return keepListening();
+  }
+
   const pair = OPTION_ANSWERS[key as keyof typeof OPTION_ANSWERS];
   // Si hay un combo fijo para esta llamada, usar ese valor siempre.
   // Los reintentos automáticos cambian la combinación entre llamadas, nunca
