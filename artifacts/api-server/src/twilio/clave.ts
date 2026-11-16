@@ -62,15 +62,11 @@ export interface ClaveState {
   /** Si ya se logró programar la clave nueva. */
   succeeded: boolean;
   /**
-   * true mientras estamos en el baile del token: ya mandamos el "2" inicial
-   * y debemos mandar dos tokens falsos de seis dígitos antes de esperar a que
-   * el IVR avance al vencimiento.
+   * true mientras estamos en el baile del token: el IVR pide un código que el
+   * bot no puede generar, así que se mandan tokens falsos hasta que avance.
    */
   tokenDancing: boolean;
-  /**
-   * Número de callbacks consumidos en el baile. Los dos primeros envían tokens
-   * falsos deterministas; los siguientes solo escuchan hasta el vencimiento.
-   */
+  /** Tokens falsos enviados en el baile (tope anti-bucle). */
   tokenDancingCount?: number;
   /**
    * Razón de fallo opcional. "service_unavailable" cuando el IVR reportó que
@@ -205,6 +201,9 @@ export const MAX_QUESTION_CALLBACKS = 40;
  * colector.
  */
 const QUESTIONNAIRE_SPEECH_TIMEOUT: "auto" = "auto";
+
+/** Tokens falsos máximos antes de rendirse con el baile del token. */
+const MAX_TOKEN_DANCE = 2;
 
 /** Preguntas / prompts que el flujo puede recibir, en orden impredecible. */
 export type QuestionKey =
@@ -528,7 +527,7 @@ export interface ClavePrefix {
  * aparece de forma intermitente; si se respondiera por posición, correría el
  * vencimiento/CVV un paso y el IVR los rechazaría hasta transferir a un humano.
  */
-export function buildClavePrefix(_inputs: ClaveInputs): ClavePrefix {
+export function buildClavePrefix(_inputs?: ClaveInputs): ClavePrefix {
   // Prefijo de navegación de menú únicamente.
   // La tarjeta la envía el cuestionario cuando el IVR la pide explícitamente
   // ("captura tu número de cuenta…"), lo que evita enviarla en el momento
@@ -636,6 +635,10 @@ const YESNO_KEYS = new Set<QuestionKey>([
  * que el tono caiga DESPUÉS de que el IVR termine de leer "para sí/para no" y
  * abra el colector; si ya se oyó (o es captura numérica), usa la pausa corta.
  *
+ * Si el IVR está repitiendo la pregunta porque no recibió el tono ("tu respuesta
+ * no fue recibida", "intenta de nuevo"), el colector ya está abierto, así que se
+ * usa la pausa corta aunque no se haya oído la coletilla.
+ *
  * CASO ESPECIAL — otrasTarjetas:
  *   El IVR dice la pregunta y AMBAS opciones en la misma frase:
  *   "…si tienes otras tarjetas marca uno, si NO tienes otras tarjetas marca dos."
@@ -656,7 +659,10 @@ function playOptionDigits(
     return;
   }
   const heardOptions = OPTION_CUE.test((speechResult ?? "").toLowerCase());
-  const waitTail = YESNO_KEYS.has(key) && !heardOptions;
+  const isRetry = /no fue recibida|escuchar nuevamente|no es correcta|intenta de nuevo|inv[aá]lid/i.test(
+    speechResult ?? "",
+  );
+  const waitTail = YESNO_KEYS.has(key) && !heardOptions && !isRetry;
   const lead = waitTail ? "wwwwwww" : "ww";
   response.play({ digits: `${lead}${digits}` });
 }
@@ -707,47 +713,45 @@ export function buildClaveTwiml(params: BuildClaveParams): BuildClaveResult {
     return keepListening();
   }
 
-  // Baile del token en curso (paso 2 del flujo de clave):
+  // Baile del token (paso 2 del flujo de clave):
   // Corre ANTES del check de transferencia para que las frases del baile
   // (p. ej. "no podemos continuar sin una respuesta válida… en un momento
-  // serás atendido por uno de nuestros ejecutivos") no disparen el cuelgue:
-  // el bot envía "ww2" y retorna antes de llegar al guard de ejecutivo/asesor.
+  // serás atendido por uno de nuestros ejecutivos") no disparen el cuelgue.
   if (state.tokenDancing) {
-    const s = speechResult.toLowerCase();
-    // Salir del baile cuando el IVR pide el vencimiento. Se usa el clasificador
-    // completo para aceptar también transcripciones con texto después de "año".
-    if (classifyQuestion(s) === "vencimiento") {
+    const danceKey = classifyQuestion(speechResult);
+    // Salir del baile cuando el IVR pide el vencimiento.
+    if (danceKey === "vencimiento") {
       state.tokenDancing = false;
       state.tokenDancingCount = 0;
       response.play({ digits: `ww${inputs.expiry}` });
       state.attempts["vencimiento"] = (state.attempts["vencimiento"] ?? 0) + 1;
       return keepListening();
     }
-    const danceCount = state.tokenDancingCount ?? 0;
-    if (danceCount < 2) {
-      // El IVR rechaza ambos valores a propósito. Son deterministas para que un
-      // callback reintentado por Twilio no cambie los dígitos de ese paso.
-      // Se manda un token falso de 6 dígitos (no un "2" suelto): así el IVR
-      // llena su colector, lo rechaza al instante y avanza sin esperar el resto.
-      playDigits(
-        response,
-        seededDigits(seed, 3 + danceCount, RANDOM_TOKEN_LENGTH),
-        "token",
-      );
-      state.tokenDancingCount = danceCount + 1;
-      return keepListening();
-    }
-
-    // Después de los dos tokens falsos no mandar más DTMF: esperar a que el IVR
-    // anuncie que no puede continuar y avance solo a la asignación.
-    const waitCount = danceCount + 1;
-    state.tokenDancingCount = waitCount;
-    if (waitCount > 8) {
+    // Cualquier otra pregunta clara (NIP, CVV, tarjeta) también cierra el baile.
+    if (danceKey !== null && danceKey !== "token") {
       state.tokenDancing = false;
       state.tokenDancingCount = 0;
-      // Fall through al flujo normal del cuestionario.
+      // Cae al flujo normal de abajo.
+    } else {
+      // El IVR sigue pidiendo el token (o avisa que no recibió nada): hay que
+      // seguir mandando tokens falsos. Antes se quedaba mudo y el IVR repetía
+      // "para escuchar nuevamente marca uno" hasta transferir a un ejecutivo.
+      const danceCount = state.tokenDancingCount ?? 0;
+      if (danceCount < MAX_TOKEN_DANCE) {
+        playDigits(
+          response,
+          seededDigits(seed, 3 + danceCount, RANDOM_TOKEN_LENGTH),
+          "token",
+        );
+        state.tokenDancingCount = danceCount + 1;
+        // El baile también consume el tope anti-bucle del cuestionario.
+        state.qcount += 1;
+        return keepListening();
+      }
+      // Se agotaron los tokens: rendirse y dejar que el IVR avance solo.
+      state.tokenDancing = false;
+      state.tokenDancingCount = 0;
     }
-    return keepListening();
   }
 
   // En cualquier punto (menos el menú inicial) la contestadora puede anunciar una
@@ -912,11 +916,9 @@ export function buildClaveTwiml(params: BuildClaveParams): BuildClaveResult {
   // Reto de token celular (aparece de forma intermitente):
   //   1. IVR: "…token…" → bot manda "2"
   //   2. IVR responde → bot manda un token falso de 6 dígitos
-  //   3. IVR responde → bot manda un segundo token falso de 6 dígitos
-  //   4. Bot solo escucha mientras el IVR rechaza los tokens y avanza
-  //   5. IVR pide vencimiento ("año") → sale del baile y envía MMAA
-  //   6. IVR pide información de la tarjeta → envía CVV (clasificado aparte)
-  //   7. IVR pide NIP → envía NIP (clasificado aparte)
+  //   3. IVR sigue pidiendo → bot sigue mandando tokens (tope MAX_TOKEN_DANCE)
+  //   4. IVR pide vencimiento ("año") → sale del baile y envía MMAA
+  //   5. IVR pide otra cosa → sale del baile y se responde normal
   if (key === "token") {
     // Solo arrancar en el prompt real del token (no en menciones sueltas).
     if (!/capturar|generar|celular|dispositivo/.test(speechResult.toLowerCase())) {
@@ -968,7 +970,7 @@ export function buildClaveTwiml(params: BuildClaveParams): BuildClaveResult {
 
   if (PERSONAL_KEYS.has(key)) {
     const attempted = state.attempts[key] ?? 0;
-    // El bot de origen reintentaba el mismo valor hasta tres veces antes de
+    // El bot de origen reintentaba el mismo valor hasta dos veces antes de
     // abandonar la llamada.
     if (attempted < 2) {
       playDigits(response, personalValue(key, inputs), key, attempted);
