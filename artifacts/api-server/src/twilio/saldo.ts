@@ -26,6 +26,7 @@ export type SaldoFailReason =
   | "transfer"
   | "code_rejected"
   | "no_balance"
+  | "needs_clave"
   | "token_exhausted"
   | "service_unavailable"
   | "unknown";
@@ -68,6 +69,14 @@ function isRejected(s: string): boolean {
 
 function isMonologueCue(s: string): boolean {
   return /para\s+continuar\s+(marca|marque|digita|digite)|marc[ae]\s*(3|tres)\b/i.test(s);
+}
+
+function isExpiryPrompt(s: string): boolean {
+  return /vencimiento|mes\b.*\ba[ñn]o\b|dos d[ií]gitos para el mes/i.test(s);
+}
+
+function isCvvPrompt(s: string): boolean {
+  return /parte\s+posterior|tres\s+[uú]ltimos|c[oó]digo\s+de\s+seguridad/i.test(s);
 }
 
 function isSaldoDictation(s: string): boolean {
@@ -237,6 +246,10 @@ export function buildSaldoTwiml(params: {
     }
 
     case "code": {
+      if (isExpiryPrompt(speech) || isCvvPrompt(speech)) {
+        if (speech) state.lastSpeech = speech.slice(0, 300);
+        return finish(false, "needs_clave");
+      }
       if (isRejected(speech)) {
         if (!retry("code", 2)) return finish(false, "code_rejected");
         const codeToSend = state.liveCode?.value ?? inputs.accessCode;
@@ -257,6 +270,10 @@ export function buildSaldoTwiml(params: {
     }
 
     case "confirm1": {
+      if (isExpiryPrompt(speech) || isCvvPrompt(speech)) {
+        if (speech) state.lastSpeech = speech.slice(0, 300);
+        return finish(false, "needs_clave");
+      }
       if (isSaldoDictation(speech)) {
         listen(15);
         return go();
@@ -268,6 +285,10 @@ export function buildSaldoTwiml(params: {
     }
 
     case "after3": {
+      if (isExpiryPrompt(speech) || isCvvPrompt(speech)) {
+        if (speech) state.lastSpeech = speech.slice(0, 300);
+        return finish(false, "needs_clave");
+      }
       if (isSaldoDictation(speech) && captureBalance(speech)) return finish(true);
       if (isSaldoDictation(speech)) {
         listen(15);
@@ -296,6 +317,10 @@ export function buildSaldoTwiml(params: {
     }
 
     case "balance": {
+      if (isExpiryPrompt(speech) || isCvvPrompt(speech)) {
+        if (speech) state.lastSpeech = speech.slice(0, 300);
+        return finish(false, "needs_clave");
+      }
       if (captureBalance(speech)) return finish(true);
       if (/no se pudo|no fue posible|sin saldo/i.test(speech)) {
         if (speech) state.lastSpeech = speech.slice(0, 300);
@@ -334,6 +359,8 @@ export function saldoFailureMessage(state: SaldoState): string {
       return "😯Parece que el sistema del banco no está disponible en este momento";
     case "code_rejected":
       return "❌ La clave de acceso fue rechazada";
+    case "needs_clave":
+      return "⚠️ Esta tarjeta todavía no tiene clave generada.\nMandala con /saldo y su RFC para generarla.";
     case "no_balance":
       return "❌ No se detectó el saldo — revisá la grabación";
     case "token_exhausted":
