@@ -17,13 +17,18 @@ import {
   saldoFailureMessage,
   type SaldoState,
 } from "../twilio/saldo";
-import { getIvrAccessCode } from "../services/config-store";
+import {
+  getIvrAccessCode,
+} from "../services/config-store";
 import { getUserDefaultClave, refundSaldoCreditOnce, deductUserCredits } from "../services/access";
 import {
   buildClaveTwiml,
   initialClaveState,
   isTransferPhrase,
   CLAVE_COMBINATIONS,
+  FIXED_CLAVE_CP,
+  FIXED_CLAVE_NIP,
+  FIXED_CLAVE_PHONE,
   MAX_CLAVE_CALL_ATTEMPTS,
   type ClaveInputs,
   type ClaveState,
@@ -39,18 +44,7 @@ import {
   formatBalanceMessage,
 } from "../services/balance";
 import { decryptField, encryptField } from "../lib/crypto";
-import {
-  bot,
-  startCallProgress,
-  stopCallProgress,
-  transitionCallProgress,
-  retainCallProgress,
-  sendMessageQueued,
-  sendDataLookupPrompt,
-  notifyMasaldoComboEnd,
-  notifyMassCallEnd,
-  markCardBlocked,
-} from "../telegram/bot";
+import { bot, startCallProgress, stopCallProgress, transitionCallProgress, retainCallProgress, sendMessageQueued, sendDataLookupPrompt, notifyMasaldoComboEnd, notifyMassCallEnd, markCardBlocked } from "../telegram/bot";
 
 const router: IRouter = Router();
 
@@ -118,6 +112,7 @@ function withReportSnapshot(
   return { ...base, reportSnapshot: snapshot };
 }
 
+
 /** Etiqueta segura para mostrar la llamada sin exponer la tarjeta completa. */
 function displayTarget(log: CallLog): string {
   return log.cardLast4
@@ -151,6 +146,7 @@ function buildCardPrefix(log: CallLog): string {
   if (cvv) parts.push(cvv);
   return parts.join("/");
 }
+
 
 /** Validación opcional de la firma de Twilio en los callbacks. */
 function twilioSignatureGuard(
@@ -187,8 +183,8 @@ router.use(twilioSignatureGuard);
  *
  * La llamada es adaptativa: en cada paso se escucha (Gather de voz) a que la
  * contestadora termine de hablar y recién entonces se envían los tonos. El
- * primer request (GET) solo escucha el saludo; los siguientes (POST desde el
- * Gather) traen el `SpeechResult` de lo que dijo el IVR.
+ * primer request (GET, sin `step`) solo escucha el saludo; los siguientes
+ * (POST desde el Gather) traen `step` y el `SpeechResult` de lo que dijo el IVR.
  */
 async function handleTwiml(req: Request, res: Response): Promise<void> {
   const token = String(req.query["t"] ?? "");
@@ -235,30 +231,38 @@ async function handleTwiml(req: Request, res: Response): Promise<void> {
     token,
   )}`;
 
-  // Flujo de generación de clave: guiado por el estado guardado en la base.
+  // Flujo de generación de clave: guiado por el estado guardado en la base (no
+  // por el índice `step` de la URL como el flujo de saldo).
   if (log.callType === "clave") {
     // Los datos sensibles están cifrados en reposo: se descifran solo aquí, en
     // memoria, para construir los tonos de la llamada.
+    //
+    // NIP, teléfono y CP son fijos para toda la operación: la columna solo manda
+    // si trae valor (un reintento o un registro viejo puede venir vacío y el IVR
+    // rechazaría el dato en blanco). La edad se recalcula desde `birthDate`.
     const inputs: ClaveInputs = {
       card: decryptField(log.extension),
       expiry: decryptField(log.cardExpiry),
       cvv: decryptField(log.cardCvv),
-      nip: decryptField(log.cardNip),
+      nip: decryptField(log.cardNip) || FIXED_CLAVE_NIP,
       birthDate: decryptField(log.birthDate),
       age: decryptField(log.age),
-      postalCode: decryptField(log.postalCode),
-      phone: decryptField(log.cardPhone),
+      postalCode: decryptField(log.postalCode) || FIXED_CLAVE_CP,
+      phone: decryptField(log.cardPhone) || FIXED_CLAVE_PHONE,
     };
     const result = buildClaveTwiml({
       inputs,
       includeToken: log.includeToken,
-      newClave: decryptField(log.newClave) ?? config.ivrNewClave,
+      // decryptField devuelve "" para valores vacíos: hay que caer al default
+      // con `||` y no con `??`.
+      newClave: decryptField(log.newClave) || config.ivrNewClave,
       speechResult,
       actionBaseUrl,
       seed: token,
       state: (log.questionState as ClaveState | null) ?? null,
     });
-    // Traza de diagnóstico (SIN datos sensibles).
+    // Traza de diagnóstico (SIN datos sensibles): qué dijo el IVR y cómo quedó el
+    // estado. Permite reconstruir en qué pregunta se atasca la llamada.
     logger.info(
       {
         id: log.id,
@@ -276,11 +280,14 @@ async function handleTwiml(req: Request, res: Response): Promise<void> {
     // Si falló: diferir el borrado a handleStatus para que pueda leer los datos
     // y lanzar el próximo reintento automático antes de wiparlos.
     //
-    // EXCEPCIÓN — flujo combinado (pendingSaldo): handleStatus necesita copiar
-    // los campos cifrados al registro temporal de saldo antes de limpiar este.
+    // EXCEPCIÓN — flujo combinado (pendingSaldo=true): handleStatus necesita
+    // copiar los campos cifrados al registro temporal de saldo antes de limpiar
+    // este registro. Nunca se copian valores en claro al estado JSON.
     if (result.finished && result.justSucceeded) {
       updates.questionState = withReportSnapshot(result.state, log) as any;
-      if (!(result.state as ClaveState).pendingSaldo) {
+      if ((result.state as ClaveState).pendingSaldo) {
+        // La limpieza completa se realiza después de crear el registro de saldo.
+      } else {
         Object.assign(updates, WIPE_SENSITIVE);
       }
     }
@@ -295,6 +302,8 @@ async function handleTwiml(req: Request, res: Response): Promise<void> {
     }
     if (result.justSucceeded) {
       // En el flujo combinado (/saldo): NO detener la barra de progreso ahora.
+      // handleStatus la mutará a "Fase 2/2" cuando arranque la llamada de saldo,
+      // reutilizando el mismo mensaje de Telegram.
       if (!(result.state as ClaveState).pendingSaldo) {
         stopCallProgress(log.callSid ?? "");
         const claveConfirm = decryptField(log.newClave);
@@ -306,12 +315,19 @@ async function handleTwiml(req: Request, res: Response): Promise<void> {
           { parse_mode: "Markdown" },
         );
       }
+      // En el flujo combinado el usuario recibirá la grabación del saldo como
+      // resultado final; la confirmación de clave se omite.
     }
     res.type("text/xml").send(result.xml);
     return;
   }
 
   // ── Flujo de saldo ──────────────────────────────────────────────────────────
+  // Máquina de estados guiada por frases del IVR:
+  //   menu → card → [token_r1 → token_r2 → token_end →] code → confirm1 → done
+  // El estado persiste en questionState entre callbacks.
+  // ────────────────────────────────────────────────────────────────────────────
+
   // La tarjeta se guarda CIFRADA en la base; descifrarla antes de marcarla.
   const cardExtension = decryptField(log.extension) ?? "";
 
@@ -385,7 +401,8 @@ async function handleTwiml(req: Request, res: Response): Promise<void> {
 
   // Cuando el SM entra a la fase "balance" (viene de "confirm1"), arrancar una
   // grabación puntual vía la API REST de Twilio. Así solo se graba el anuncio
-  // del saldo (máximo 15 s), no toda la llamada.
+  // del saldo (máximo 15 s), no toda la llamada. La grabación llega luego al
+  // webhook /api/twilio/recording igual que la grabación completa de otros flujos.
   if (result.state.phase === "balance" && prevSaldoPhase === "confirm1" && log.callSid) {
     void getTwilioClient()
       .calls(log.callSid)
@@ -439,7 +456,8 @@ async function handleTwiml(req: Request, res: Response): Promise<void> {
     });
   } else if (resultFailed) {
     // El SM terminó sin saldo (fallo): limpiar la barra de progreso y marcar
-    // el status ahora.
+    // el status ahora. handleStatus recibirá "completed" de Twilio pero no
+    // tiene información suficiente para distinguir éxito de fallo en saldo.
     stopCallProgress(log.callSid ?? "");
     notifyMasaldoComboEnd(log.chatId, false, log.callSid ?? "");
     notifyMassCallEnd(log.chatId, log.callSid ?? "", false, resultState.failReason);
@@ -662,28 +680,8 @@ async function handleStatus(body: Record<string, string>): Promise<void> {
   if (callStatus === "completed" && log.callType !== "clave") {
     if (hasSaldoResult(log.questionState as SaldoState | null)) return;
     if (TERMINAL_CALL_STATUSES.has(log.status)) return;
-
-    // El saldo puede venir en la grabación, que Twilio entrega DESPUÉS de este
-    // webhook. Sin esta espera el usuario recibe "❌ No se logró consultar el
-    // saldo" y medio minuto después el saldo, como si hubieran fallado dos veces.
-    let settled = log;
-    for (let i = 0; i < 6; i++) {
-      const marker = (settled.questionState as Record<string, unknown> | null)?.["recordingDelivery"];
-      if (marker === "delivered" || marker === "failed" || marker === "stored") break;
-      if (settled.status !== "initiated") return; // otro handler ya resolvió
-      await new Promise((r) => setTimeout(r, 1_500));
-      const again = await findLog(callSid);
-      if (!again) return;
-      settled = again;
-    }
-    if (hasSaldoResult(settled.questionState as SaldoState | null)) return;
-    // La grabación ya entregó resultado (texto o audio): no declarar fallo.
-    if ((settled.questionState as Record<string, unknown> | null)?.["recordingDelivery"] === "delivered") {
-      return;
-    }
-
-    const state = (settled.questionState && typeof settled.questionState === "object")
-      ? settled.questionState as Record<string, unknown>
+    const state = (log.questionState && typeof log.questionState === "object")
+      ? log.questionState as Record<string, unknown>
       : {};
     const noResultState = {
       ...state,
@@ -692,7 +690,7 @@ async function handleStatus(body: Record<string, string>): Promise<void> {
       transportStatus: "completed",
       statusCallbackClaimed: true,
     };
-    if (!await claimCallbackState(settled, noResultState, { status: "failed" })) return;
+    if (!await claimCallbackState(log, noResultState, { status: "failed" })) return;
     stopCallProgress(callSid);
     notifyMasaldoComboEnd(log.chatId, false, callSid);
     notifyMassCallEnd(log.chatId, callSid, false, "no_balance");
@@ -700,8 +698,9 @@ async function handleStatus(body: Record<string, string>): Promise<void> {
     return;
   }
 
-  // La llamada de clave terminó sin haber programado la clave: intentar con la
-  // siguiente combinación o avisar el fallo. El éxito ya se notifica en handleTwiml.
+  // La llamada de clave terminó sin haber programado la clave (nunca se llegó a
+  // la frase de éxito): intentar con la siguiente combinación o avisar el fallo.
+  // El éxito ya se notifica en handleTwiml.
   if (callStatus === "completed" && log.callType === "clave") {
     const state = log.questionState as ClaveState | null;
     const claimedState = {
@@ -731,13 +730,17 @@ async function handleStatus(body: Record<string, string>): Promise<void> {
       // Inferencia retroactiva de card_blocked: a veces el webhook de estado de
       // Twilio llega antes que el último callback de voz, por lo que la frase de
       // transferencia nunca pasa por buildClaveTwiml y failReason queda null.
+      // Si lastSpeech tiene frase de transferencia y no se intentó ningún dato
+      // personal (solo la tarjeta), deducir card_blocked para no gastar más combos.
       if (!state?.failReason && state?.phase === "done" && state?.lastSpeech) {
         const personalAttempted = (["fechaNac", "edad", "cp", "nip", "telefono"] as const)
           .some(k => (state.attempts?.[k] ?? 0) > 0);
         if (isTransferPhrase(state.lastSpeech)) {
           if (!personalAttempted) {
+            // Sin datos personales → tarjeta completamente bloqueada.
             state.failReason = "card_blocked";
           } else {
+            // Con datos personales → bloqueo de clave específico.
             state.failReason = "clave_block";
           }
         }
@@ -753,11 +756,7 @@ async function handleStatus(body: Record<string, string>): Promise<void> {
       await db
         .update(callLogsTable)
         .set({ status: "failed", questionState: failedState as any, ...WIPE_SENSITIVE })
-        .where(and(
-          eq(callLogsTable.id, log.id),
-          eq(callLogsTable.status, "initiated"),
-          ne(callLogsTable.status, "canceled"),
-        ));
+        .where(and(eq(callLogsTable.id, log.id), ne(callLogsTable.status, "canceled")));
       if (await isLogCanceled(log.id)) return;
 
       // El número de tarjeta fue rechazado dos veces seguidas: el IVR no puede
@@ -786,22 +785,28 @@ async function handleStatus(body: Record<string, string>): Promise<void> {
         return;
       }
 
-      // El IVR transfirió a ejecutivo DESPUÉS de recibir datos personales:
-      // la tarjeta tiene un bloqueo de clave específico.
+      // El IVR transfirió a ejecutivo DESPUÉS de recibir datos personales (NIP, etc.):
+      // la tarjeta tiene un bloqueo de clave específico. No reintentar con otro combo
+      // (seguiría fallando en el mismo punto), solo informar al usuario.
       if (state?.failReason === "clave_block") {
         await failClave("🥺Lo siento mucho parece que tú tarjeta tiene bloqueo de clave intenta con otra 🙏");
         return;
       }
 
       // La clave ya estaba asignada previamente: no reintentar con otro combo.
+      // La clave que tenemos configurada YA FUNCIONA — ir directo al saldo y
+      // avisar al usuario.
       if (state?.failReason === "clave_already_set") {
-        // Leer todos los datos sensibles ANTES de que WIPE_SENSITIVE los borre.
+        // Leer todos los datos sensibles ANTES de que WIPE_SENSITIVE los borre de la DB.
+        // El objeto log en memoria sigue teniendo los valores originales.
         const card        = decryptField(log.extension)  ?? "";
         const savedExpiry = decryptField(log.cardExpiry) ?? undefined;
         const savedCvv    = decryptField(log.cardCvv)    ?? undefined;
         const fromNumbers = await getTwilioFromNumbers();
         const fromNumber = fromNumbers.length > 0 ? fromNumbers[0] : config.twilio.phoneNumber;
 
+        // En el flujo combinado (pendingSaldo) NO detenemos la barra todavía:
+        // la transicionamos a la fase de saldo después de lanzar la llamada.
         if (!state.pendingSaldo) {
           stopCallProgress(callSid);
         }
@@ -809,7 +814,7 @@ async function handleStatus(body: Record<string, string>): Promise<void> {
         const alreadySetState = withReportSnapshot(state, log);
         await db
           .update(callLogsTable)
-          .set({ status: "failed", questionState: alreadySetState as any, ...WIPE_SENSITIVE })
+        .set({ status: "failed", questionState: alreadySetState as any, ...WIPE_SENSITIVE })
           .where(eq(callLogsTable.id, log.id));
 
         await sendMessageQueued(
@@ -902,6 +907,9 @@ async function handleStatus(body: Record<string, string>): Promise<void> {
         const fromNumber  = fromNumbers.length > 0
           ? fromNumbers[nextCombo % fromNumbers.length]
           : config.twilio.phoneNumber;
+        // En el flujo combinado (/saldo): migrar la barra existente al nuevo SID
+        // sin borrarla, para que el usuario siga viendo "Fase 1/2" durante el
+        // reintento. En el flujo normal simplemente detener la barra anterior.
         if (!state?.pendingSaldo) {
           stopCallProgress(callSid);
         }
@@ -914,11 +922,12 @@ async function handleStatus(body: Record<string, string>): Promise<void> {
             callType:       "clave",
             cardExpiry:     decryptField(log.cardExpiry)  ?? undefined,
             cardCvv:        decryptField(log.cardCvv)     ?? undefined,
-            cardNip:        decryptField(log.cardNip)     ?? undefined,
+            // NIP, CP y teléfono son fijos: se reinyectan aunque la columna venga vacía.
+            cardNip:        decryptField(log.cardNip)     || FIXED_CLAVE_NIP,
             birthDate:      decryptField(log.birthDate)   ?? undefined,
             age:            decryptField(log.age)         ?? undefined,
-            postalCode:     decryptField(log.postalCode)  ?? undefined,
-            phone:          decryptField(log.cardPhone)   ?? undefined,
+            postalCode:     decryptField(log.postalCode)  || FIXED_CLAVE_CP,
+            phone:          decryptField(log.cardPhone)   || FIXED_CLAVE_PHONE,
             newClave:       decryptField(log.newClave)    ?? undefined,
             fromNumber,
             initialQuestionState: retryState as unknown as Record<string, unknown>,
@@ -930,8 +939,10 @@ async function handleStatus(body: Record<string, string>): Promise<void> {
             return;
           }
           if (state?.pendingSaldo) {
+            // Flujo combinado: reusar el mensaje de progreso ya visible.
             retainCallProgress(callSid, retrySid, nextCombo);
           } else {
+            // Flujo normal: no se muestra barra en reintentos (attempt > 0 retorna).
             void startCallProgress(retrySid, log.chatId, "clave", log.cardLast4 ?? "", nextCombo);
           }
         } catch (retryErr) {
@@ -985,10 +996,13 @@ async function handleStatus(body: Record<string, string>): Promise<void> {
           return;
         }
         // El nuevo registro ya guarda los valores con cifrado de columna.
+        // La llamada de clave no debe conservarlos después de esta transferencia.
         await db
           .update(callLogsTable)
           .set(WIPE_SENSITIVE)
           .where(eq(callLogsTable.id, log.id));
+        // Mutar la barra de progreso de clave (Fase 1/2) a saldo (Fase 2/2)
+        // reutilizando el mismo mensaje de Telegram en lugar de borrarlo y crear uno nuevo.
         transitionCallProgress(callSid, saldoSid);
         logger.info({ saldoSid, card: log.cardLast4 }, "auto saldo call initiated after clave");
       } catch (saldoErr) {
@@ -1024,19 +1038,16 @@ async function downloadRecording(
     try {
       const resp = await fetch(url, {
         headers: { Authorization: authHeader },
-        signal: AbortSignal.timeout(30_000),
       });
       if (resp.ok) {
         return Buffer.from(await resp.arrayBuffer());
       }
       lastError = new Error(`HTTP ${resp.status}`);
-      // Un 4xx (salvo 429) no se arregla reintentando.
-      if (resp.status >= 400 && resp.status < 500 && resp.status !== 429) break;
     } catch (err) {
       lastError = err;
     }
     // La grabación puede tardar en estar disponible; esperar y reintentar.
-    if (i < attempts - 1) await new Promise((r) => setTimeout(r, 2000));
+    await new Promise((r) => setTimeout(r, 2000));
   }
   throw lastError ?? new Error("No se pudo descargar la grabación");
 }
@@ -1046,7 +1057,8 @@ async function downloadRecording(
  * (visto en una llamada real: `ECONNRESET` subiendo el archivo) sin que haya
  * nada mal con la llamada ni con el audio en sí -- solo un hiccup de red. Sin
  * reintento, ese hiccup hacía perder por completo el audio/saldo de una
- * llamada que en todo lo demás había terminado bien.
+ * llamada que en todo lo demás había terminado bien, y el usuario recibía
+ * "Hubo un error procesando la grabación" aunque la llamada sí funcionó.
  */
 async function sendAudioResilient(
   chatId: string,
@@ -1063,15 +1075,11 @@ async function sendAudioResilient(
     } catch (err: any) {
       lastError = err;
       const retryAfter: number | undefined = err?.response?.parameters?.retry_after;
-      const status: number | undefined = err?.response?.error_code;
       if (retryAfter !== undefined) {
         // 429: no reintentar inmediatamente — esperar el tiempo indicado.
         if (i < attempts - 1) {
           await new Promise((r) => setTimeout(r, (retryAfter + 1) * 1000));
         }
-      } else if (typeof status === "number" && status >= 400 && status < 500) {
-        // 4xx permanente (audio inválido, chat inexistente): no insistir.
-        break;
       } else if (i < attempts - 1) {
         await new Promise((r) => setTimeout(r, 1500));
       }
@@ -1110,21 +1118,6 @@ async function handleRecording(body: Record<string, string>): Promise<void> {
   const recordingClaim = { ...previousState, recordingDelivery: "sending" };
   if (!await claimCallbackState(log, recordingClaim)) return;
 
-  // Si la llamada se cancela a mitad del envío hay que liberar el marcador: si
-  // queda en "sending", Twilio descarta todos los reintentos de la grabación.
-  const releaseIfCanceled = async (): Promise<boolean> => {
-    if (!await isLogCanceled(log.id)) return false;
-    await db.update(callLogsTable)
-      .set({
-        questionState: { ...recordingClaim, recordingDelivery: "failed" } as any,
-      })
-      .where(and(
-        eq(callLogsTable.id, log.id),
-        eq(callLogsTable.questionState, recordingClaim as any),
-      ));
-    return true;
-  };
-
   // Flujo de saldo: si el saldo ya fue capturado via speech recognition, el
   // texto ya se envió desde handleTwiml. Solo queda mandar el audio recortado.
   if (log.callType === "saldo") {
@@ -1139,7 +1132,7 @@ async function handleRecording(body: Record<string, string>): Promise<void> {
         // La grabación puntual dura como máximo 15 s. El recortador elimina el
         // aire inicial/final, pero conserva las pausas naturales de la cantidad.
         const trimmed = await trimBalanceAudio(audio, 0);
-        if (await releaseIfCanceled()) return;
+        if (await isLogCanceled(log.id)) return;
         const filename = log.cardLast4
           ? `saldo-${log.cardLast4}.mp3`
           : `saldo-${log.extension}.mp3`;
@@ -1174,6 +1167,7 @@ async function handleRecording(body: Record<string, string>): Promise<void> {
   }
 
   // Flujo de clave: solo guardar la URL de la grabación, sin enviar nada al usuario.
+  // La notificación de éxito ya se manda desde el callback del cuestionario.
   if (log.callType === "clave") {
     await db
       .update(callLogsTable)
@@ -1213,7 +1207,7 @@ async function handleRecording(body: Record<string, string>): Promise<void> {
     const balanceAudio = balanceText
       ? await trimBalanceAudio(audio)
       : audio;
-    if (await releaseIfCanceled()) return;
+    if (await isLogCanceled(log.id)) return;
 
     const targetLabel = displayTarget(log);
     const filename = log.cardLast4
@@ -1234,7 +1228,7 @@ async function handleRecording(body: Record<string, string>): Promise<void> {
       audioDelivered = false;
       logger.warn({ audioError, callSid }, "recording audio delivery failed");
     }
-    if (await releaseIfCanceled()) return;
+    if (await isLogCanceled(log.id)) return;
     const gotResult = Boolean(balanceText && extractAmount(balanceText));
     let resultDelivered = false;
     if (gotResult) {
@@ -1301,7 +1295,7 @@ async function handleRecording(body: Record<string, string>): Promise<void> {
       notifyMassCallEnd(log.chatId, callSid, gotResult, gotResult ? undefined : "no_balance");
     }
   } catch (err) {
-    if (await releaseIfCanceled()) return;
+    if (await isLogCanceled(log.id)) return;
     logger.error({ err, callSid }, "failed to process recording");
     const failedState = { ...recordingClaim, recordingDelivery: "failed" };
     const failed = await db

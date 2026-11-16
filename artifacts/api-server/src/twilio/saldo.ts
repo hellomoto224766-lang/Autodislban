@@ -1,24 +1,11 @@
 /**
- * Máquina de estados para el flujo de consulta de saldo (/saldo).
+ * Máquina de estados para la consulta de saldo (/saldo, /ss, /mass).
  *
- * Fases:
- *   menu → card → [token_r1 → token_r2 → token_end →] code → confirm1 → balance → done
+ *   menu → card → [monologue → after3] → [token_r1 → token_r2 → token_end]
+ *        → code → confirm1 → balance → done
  *
- * Cada fase espera que el IVR hable, detecta frases clave y decide qué tonos
- * enviar a continuación. El estado se persiste en `questionState` entre
- * callbacks de Twilio.
- *
- * Flujo real confirmado por el usuario:
- *   1. Marcar "2" (menú de saldo) al conectar.
- *   2. Esperar "Captura tu número de cuenta, plástico, cliente o crédito".
- *   3. Marcar los 16 dígitos de la tarjeta.
- *   4a. Si el IVR pide token celular: marcar "2" (seleccionar token), luego
- *       dos números al azar que serán rechazados, y el IVR cae al prompt de
- *       clave de acceso estática.
- *   4b. Si el IVR pide la clave directamente: marcarla.
- *   5. Al oír cualquier respuesta: marcar "1".
- *   6. Al oír la siguiente respuesta: marcar "1" de nuevo.
- *   7. El IVR dicta el saldo (se graba la línea).
+ * Si la tarjeta no tiene clave, el IVR abre el cuestionario: se marca
+ * `pendingQuestionnaire` y la ruta cambia de motor a `buildClaveTwiml`.
  */
 
 import twilio from "twilio";
@@ -29,53 +16,46 @@ import {
   isGreetingFragment,
   RANDOM_TOKEN_LENGTH,
 } from "./twiml";
-import { isTransferPhrase, isServiceUnavailablePhrase } from "./clave";
+import {
+  classifyQuestion,
+  isTransferPhrase,
+  isServiceUnavailablePhrase,
+} from "./clave";
 import { extractAmount } from "../services/balance";
 
-// ── Tipos públicos ───────────────────────────────────────────────────────────
-
 export type SaldoPhase =
-  | "menu"        // "2" enviado; esperando "Captura tu número de cuenta..."
-  | "card"        // Tarjeta enviada; esperando prompt de token o clave
-  | "token_r1"    // "2" enviado (opción token); mandando primer número al azar
-  | "token_r2"    // Primer al azar enviado; mandando segundo
-  | "token_end"   // Segundo al azar enviado; IVR cae a prompt de clave
-  | "code"        // Clave enviada; esperando respuesta del IVR
-  | "confirm1"    // IVR respondió; "1" enviado; esperando respuesta
-  | "balance"     // "1,1" enviados; escuchando la cifra del saldo
-  | "done";       // Saldo capturado o grabación terminada
+  | "menu"
+  | "card"
+  | "monologue"   // Monólogo de saldos; no responder hasta "para continuar"
+  | "after3"      // "3" enviado; esperando token o clave
+  | "token_r1"
+  | "token_r2"
+  | "token_end"
+  | "code"
+  | "confirm1"
+  | "balance"
+  | "done";
 
 export type SaldoFailReason =
-  | "card_rejected"       // Tarjeta rechazada o bloqueada tras agotar reintentos
-  | "transfer"            // IVR transfirió a un agente humano
-  | "code_rejected"       // Clave de acceso rechazada tras agotar reintentos
-  | "no_balance"          // Saldo no detectado (timeout / no-input)
-  | "token_exhausted"     // Baile de token agotó reintentos sin llegar a la clave
-  | "service_unavailable" // El banco reportó servicio no disponible
-  | "unknown";            // Causa desconocida
+  | "card_rejected"
+  | "transfer"
+  | "code_rejected"
+  | "no_balance"
+  | "token_exhausted"
+  | "service_unavailable"
+  | "needs_clave"         // La tarjeta no tiene clave: seguir por el cuestionario
+  | "unknown";
 
 export interface SaldoState {
   phase: SaldoPhase;
-  /** Número de veces que se reintentó cada fase. */
   retries: Partial<Record<string, number>>;
   succeeded: boolean;
-  /**
-   * Texto del saldo capturado via speech recognition (fase "balance").
-   * Si está presente, NO se necesita procesar la grabación.
-   */
   balanceText?: string;
-  /** Último speech recibido (útil para diagnosticar fallos en fase balance). */
   lastSpeech?: string;
-  /** Causa del fallo (solo presente cuando succeeded=false y phase="done"). */
   failReason?: SaldoFailReason;
-  /**
-   * Código en vivo esperando ser enviado a la llamada.
-   * El bot de Telegram lo inyecta via `findCallAwaitingLiveCode`.
-   */
-  liveCode?: {
-    waitingSince: string;
-    value?: string;
-  };
+  /** La tarjeta no tiene clave y el IVR se fue al cuestionario. */
+  pendingQuestionnaire?: boolean;
+  liveCode?: { waitingSince: string; value?: string };
 }
 
 export interface BuildSaldoResult {
@@ -84,88 +64,78 @@ export interface BuildSaldoResult {
   finished: boolean;
 }
 
-// ── Estado inicial ───────────────────────────────────────────────────────────
-
 export function initialSaldoState(): SaldoState {
   return { phase: "menu", retries: {}, succeeded: false };
 }
 
-// ── Detectores de frases del IVR ─────────────────────────────────────────────
+// ── Detectores ───────────────────────────────────────────────────────────────
 
-/**
- * El IVR está pidiendo el número de cuenta / tarjeta.
- *
- * Acotado a propósito: el menú de Banorte dice "tarjetas de crédito" y un
- * `crédit` suelto hacía que la tarjeta saliera mientras el IVR todavía leía
- * opciones. Solo cuentan las frases del prompt de captura.
- */
 function isAccountPrompt(s: string): boolean {
-  return /n[uú]mero\s+de\s+cuenta|captura.*(?:cuenta|pl[aá]stico|tarjeta)|pl[aá]stico|t[ií]tular/i.test(s);
+  return /cuenta|pl[aá]stic|client|cr[eé]dit/i.test(s);
 }
 
-/** El IVR ofrece autenticación con token celular. */
 function isTokenPrompt(s: string): boolean {
   return /token|celular/i.test(s);
 }
 
-/** El IVR pide la clave de acceso estática (ya agotó el camino de token). */
 function isCodePrompt(s: string): boolean {
   return /clave\s+de\s+acceso/i.test(s);
 }
 
-/** El IVR reportó que el dato anterior es inválido o no fue recibido. */
 function isRejected(s: string): boolean {
   return /inv[aá]lid|no\s+(?:fue\s+)?recibid|no\s+se\s+recibió|no\s+podemos\s+continuar/i.test(s);
+}
+
+function isNoClavePhrase(s: string): boolean {
+  return /no\s+tiene\s+clave|sin\s+clave\s+(?:telef[oó]nica|de\s+acceso)|generar\s+tu\s+clave|asignar\s+tu\s+clave|crear\s+tu\s+clave/i.test(
+    s,
+  );
+}
+
+/** El IVR está leyendo el monólogo de saldos (no acepta tonos). */
+function isMonologue(s: string): boolean {
+  return /saldo\s+disponible|saldo\s+a\s+pagar|pago\s+para\s+no\s+generar\s+intereses/i.test(s);
+}
+
+/** Terminó el monólogo y abrió el menú. OJO: no sirve "marca 2". */
+function isContinueCue(s: string): boolean {
+  return /para\s+continuar|marca\s*3\b|marca\s+tres\b/i.test(s);
 }
 
 // ── Función principal ────────────────────────────────────────────────────────
 
 export function buildSaldoTwiml(params: {
-  inputs: {
-    /** Número de tarjeta de 16 dígitos (descifrado). */
-    card: string;
-    /** Clave de acceso de 6 dígitos. */
-    accessCode: string;
-    /** Token del callback (semilla para números al azar del baile de token). */
-    seed: string;
-  };
-  /** SpeechResult que acaba de llegar (vacío en el callback inicial). */
+  inputs: { card: string; accessCode: string; seed: string };
   speech: string;
-  /** Estado actual (null = primer callback → se parte de "menu"). */
   state: SaldoState | null;
-  /** URL base de los callbacks del Gather (ya incluye el token `?t=...`). */
   actionBaseUrl: string;
 }): BuildSaldoResult {
   const { inputs, speech, actionBaseUrl } = params;
   const VoiceResponse = twilio.twiml.VoiceResponse;
   const response = new VoiceResponse();
 
-  // Copia defensiva del estado para no mutar el que viene de la base.
-  const state: SaldoState = params.state
-    ? { ...params.state, retries: { ...params.state.retries } }
-    : initialSaldoState();
+  // Los defaults van primero: el estado persistido puede venir parcial y sin
+  // `phase` el switch cae en `default` y la llamada nunca avanza.
+  const state: SaldoState = {
+    ...initialSaldoState(),
+    ...params.state,
+    retries: { ...params.state?.retries },
+  };
 
-  // Repeated callbacks after a terminal result must not reverse its outcome
-  // or run the navigation state machine again.
   if (state.phase === "done") {
     response.hangup();
     return { xml: response.toString(), state, finished: true };
   }
 
-  // ── Helpers locales ────────────────────────────────────────────────────────
-
-  /** Escuchar con speechTimeout adaptativo (o un override numérico). */
   const listen = (timeout?: number | "auto"): void =>
     listenThen(response, actionBaseUrl, timeout);
 
-  /** Construir resultado "seguir escuchando". */
   const go = (): BuildSaldoResult => ({
     xml: response.toString(),
     state,
     finished: false,
   });
 
-  /** Colgar definitivamente. */
   const finish = (succeeded: boolean, reason?: SaldoFailReason): BuildSaldoResult => {
     response.hangup();
     state.phase = "done";
@@ -174,81 +144,41 @@ export function buildSaldoTwiml(params: {
     return { xml: response.toString(), state, finished: true };
   };
 
-  /**
-   * Marcar dígitos con pausa previa configurable (por defecto 1 s).
-   * El IVR ya está en el colector cuando llega este callback.
-   */
-  const play = (digits: string, lead = "ww"): void => {
-    response.play({ digits: `${lead}${digits}` });
+  const play = (digits: string): void => {
+    response.play({ digits: `ww${digits}` });
   };
 
-  /**
-   * Enviar la clave de acceso con pausa mínima (0.5 s).
-   * El speechTimeout="auto" ya garantiza que el IVR terminó de hablar antes
-   * de que llegue el callback → el colector DTMF ya está abierto.
-   */
   const playCode = (digits: string): void => {
     response.play({ digits: `w${digits}` });
   };
 
-  /**
-   * Pausa previa a la tarjeta: 3 s. El prompt de captura tiene dos frases
-   * ("Captura tu número de cuenta… cliente o crédito"), así que 1 s no alcanza
-   * y los primeros dígitos caen mientras el IVR todavía habla.
-   */
-  const playCard = (): void => {
-    play(inputs.card, "wwwwww");
-  };
-
-  /**
-   * Incrementar el contador de reintentos de una fase.
-   * Retorna `true` si todavía hay reintentos disponibles.
-   */
   const retry = (key: string, max = 3): boolean => {
     const n = (state.retries[key] ?? 0) + 1;
     state.retries[key] = n;
     return n <= max;
   };
 
-  // ── Detectar servicio no disponible ─────────────────────────────────────
-  // "Por el momento el servicio no se encuentra disponible" → colgar de inmediato.
-  // Se verifica antes de isTransferPhrase porque la frase de no-servicio también
-  // puede contener vocabulario de transferencia.
   if (state.phase !== "menu" && isServiceUnavailablePhrase(speech)) {
     return finish(false, "service_unavailable");
   }
 
-  // ── Detectar transferencia a ejecutivo ────────────────────────────────────
-  // Si en cualquier fase (salvo el saludo inicial) el IVR anuncia que va a
-  // transferir la llamada, colgar de inmediato antes de que un agente conteste.
-  //
-  // Excepción — fases de token y code: "Lo sentimos no podemos continuar sin
-  // una respuesta válida" coincide con isTransferPhrase pero en estas fases es
-  // parte del flujo esperado del baile de token (el IVR rechaza los tokens
-  // falsos) o un rechazo del código de acceso. isRejected también lo detecta,
-  // así que el switch lo maneja correctamente sin confundirlo con transferencia.
   const isTokenOrCodeRejection =
     (state.phase === "code" ||
       state.phase === "token_r1" ||
       state.phase === "token_r2" ||
       state.phase === "token_end") &&
     isRejected(speech);
-  if (!isTokenOrCodeRejection && state.phase !== "menu" && isTransferPhrase(speech)) {
+  // En el monólogo el IVR nombra "ejecutivo" sin transferir.
+  if (
+    !isTokenOrCodeRejection &&
+    state.phase !== "menu" &&
+    state.phase !== "monologue" &&
+    isTransferPhrase(speech)
+  ) {
     return finish(false, "transfer");
   }
 
-  // ── Máquina de estados ─────────────────────────────────────────────────────
-
   switch (state.phase) {
-    // ── menu ──────────────────────────────────────────────────────────────────
-    // Se llega aquí tras marcar "2". El IVR saluda y puede leer opciones antes
-    // de pedir el número de cuenta. La tarjeta NO debe salir con cualquier voz:
-    // si se manda mientras el IVR todavía habla, el colector de 16 dígitos no
-    // está armado y el número completo se pierde.
-    //
-    //   1. Fragmento de saludo → esperar (hasta 3 veces).
-    //   2. El IVR pide la cuenta → mandar la tarjeta.
-    //   3. Tras 4 esperas sin prompt claro → mandarla igual, como respaldo.
     case "menu": {
       const menuRetries = state.retries["menu"] ?? 0;
       if (isGreetingFragment(speech) && menuRetries < 3) {
@@ -261,34 +191,38 @@ export function buildSaldoTwiml(params: {
         listen();
         return go();
       }
-      playCard();
+      response.play({ digits: `wwwwww${inputs.card}` });
       state.phase = "card";
       listen();
       return go();
     }
 
-    // ── card ──────────────────────────────────────────────────────────────────
-    // Tarjeta enviada. El IVR puede:
-    //   a) Rechazarla → reintento (hasta 3 veces) o colgar.
-    //   b) Pedir token celular → iniciar baile de token.
-    //   c) Pedir clave de acceso directamente → enviarla.
     case "card": {
+      // Algunas tarjetas hacen que el IVR lea un monólogo de saldos antes de
+      // aceptar tonos. Si se contesta ahí, el tono se pierde.
+      if (isMonologue(speech)) {
+        state.phase = "monologue";
+        listen(8);
+        return go();
+      }
       if (isRejected(speech)) {
         if (!retry("card")) return finish(false, "card_rejected");
-        playCard();
+        response.play({ digits: `wwwwww${inputs.card}` });
         listen();
         return go();
       }
       if (isTokenPrompt(speech)) {
-        // Seleccionar opción "2" (token celular). Los dos números al azar que
-        // siguen serán rechazados a propósito hasta que el IVR caiga al prompt
-        // de clave de acceso estática.
         response.play({ digits: "ww2" });
         state.phase = "token_r1";
         listen();
         return go();
       }
-      // Prompt de clave (o cualquier otro mensaje) → enviar clave de acceso.
+      // La tarjeta no tiene clave → el IVR abre el cuestionario.
+      const question = classifyQuestion(speech);
+      if (isNoClavePhrase(speech) || (question && question !== "card")) {
+        state.pendingQuestionnaire = true;
+        return finish(false, "needs_clave");
+      }
       const codeToSend = state.liveCode?.value ?? inputs.accessCode;
       if (state.liveCode?.value) delete state.liveCode;
       playCode(codeToSend);
@@ -297,9 +231,44 @@ export function buildSaldoTwiml(params: {
       return go();
     }
 
-    // ── token_r1 ─────────────────────────────────────────────────────────────
-    // "2" enviado; el IVR pregunta el código del token → mandar número al azar
-    // (será rechazado a propósito).
+    // Monólogo de saldos: solo escuchar. Al oír "para continuar" se marca 3.
+    case "monologue": {
+      if (isContinueCue(speech)) {
+        response.play({ digits: "ww3" });
+        state.phase = "after3";
+        listen();
+        return go();
+      }
+      if (!retry("monologue", 14)) {
+        response.play({ digits: "ww3" });
+        state.phase = "after3";
+        listen();
+        return go();
+      }
+      listen(8);
+      return go();
+    }
+
+    // "3" enviado: el IVR pide token o la clave. Mismo camino que tras la
+    // tarjeta, sin volver a mandarla.
+    case "after3": {
+      if (isTokenPrompt(speech)) {
+        response.play({ digits: "ww2" });
+        state.phase = "token_r1";
+        listen();
+        return go();
+      }
+      if (isRejected(speech) && !retry("after3", 3)) {
+        return finish(false, "code_rejected");
+      }
+      const codeToSend = state.liveCode?.value ?? inputs.accessCode;
+      if (state.liveCode?.value) delete state.liveCode;
+      playCode(codeToSend);
+      state.phase = "code";
+      listen();
+      return go();
+    }
+
     case "token_r1": {
       play(seededDigits(inputs.seed, 3, RANDOM_TOKEN_LENGTH));
       state.phase = "token_r2";
@@ -307,8 +276,6 @@ export function buildSaldoTwiml(params: {
       return go();
     }
 
-    // ── token_r2 ─────────────────────────────────────────────────────────────
-    // Primer número al azar enviado; IVR lo rechaza → mandar segundo.
     case "token_r2": {
       play(seededDigits(inputs.seed, 4, RANDOM_TOKEN_LENGTH));
       state.phase = "token_end";
@@ -316,13 +283,8 @@ export function buildSaldoTwiml(params: {
       return go();
     }
 
-    // ── token_end ────────────────────────────────────────────────────────────
-    // Segundo número al azar enviado. El IVR puede:
-    //   a) Pedir la clave de acceso estática → enviarla.
-    //   b) Seguir en el menú de token o rechazar → esperar (hasta 4 rondas).
     case "token_end": {
       if (isCodePrompt(speech) || isRejected(speech)) {
-        // IVR cayó al prompt de clave de acceso → enviarla.
         const codeToSend = state.liveCode?.value ?? inputs.accessCode;
         if (state.liveCode?.value) delete state.liveCode;
         playCode(codeToSend);
@@ -330,19 +292,17 @@ export function buildSaldoTwiml(params: {
         listen();
         return go();
       }
-      // Todavía en menú de token → escuchar hasta que pida la clave.
       if (!retry("token_end", 4)) return finish(false, "token_exhausted");
       listen();
       return go();
     }
 
-    // ── code ─────────────────────────────────────────────────────────────────
-    // Clave de acceso enviada. El IVR responde (acepta o rechaza):
-    //   - Rechazo → reintento (hasta 2) o colgar.
-    //   - Cualquier otra respuesta → marcar "1" (primer confirm).
-    // Límite de 2 (no 3) para colgar antes de que Banorte transfiera al ejecutivo.
     case "code": {
       if (isRejected(speech)) {
+        if (isNoClavePhrase(speech)) {
+          state.pendingQuestionnaire = true;
+          return finish(false, "needs_clave");
+        }
         if (!retry("code", 2)) return finish(false, "code_rejected");
         const codeToSend = state.liveCode?.value ?? inputs.accessCode;
         if (state.liveCode?.value) delete state.liveCode;
@@ -350,32 +310,28 @@ export function buildSaldoTwiml(params: {
         listen();
         return go();
       }
-      // Aceptada (o respuesta no reconocida) → primer "1" con pausa mínima.
-      // El segundo "1" se manda en confirm1 después de que el IVR responda;
-      // mandarlos juntos sin round-trip intermedio hace que el Gather dispare
-      // con el sub-menú incorrecto y el segundo "1" aterrice en el nivel
-      // equivocado del IVR.
       response.play({ digits: "w1" });
       state.phase = "confirm1";
       listen();
       return go();
     }
 
-    // ── confirm1 ─────────────────────────────────────────────────────────────
-    // Segundo "1". Se llega desde "code" tras la aceptación de la clave, o como
-    // fallback si "balance" ya reintentó.
+    // El token solo se marca si el IVR lo pide: forzarlo con `includeToken`
+    // desincroniza cuando el IVR va directo al saldo.
     case "confirm1": {
+      if (!retry("confirm1", 3)) return finish(false, "code_rejected");
+      if (isTokenPrompt(speech)) {
+        state.phase = "token_r1";
+        response.play({ digits: "ww2" });
+        listen();
+        return go();
+      }
       response.play({ digits: "w1" });
       state.phase = "balance";
       listen(8);
       return go();
     }
 
-    // ── balance ──────────────────────────────────────────────────────────────
-    // El IVR dicta el saldo. Pueden llegar uno o dos callbacks:
-    //   1. El Gather del "code" puede dispararse antes del saldo (cuando el IVR
-    //      responde al primer "1" con el sub-menú) → reintentar con un "1" más.
-    //   2. Cuando el IVR dice "tu saldo…" → capturar y colgar.
     case "balance": {
       if (/\btu\s+saldo\b/i.test(speech)) {
         const balanceText = speech.trim();
@@ -387,7 +343,6 @@ export function buildSaldoTwiml(params: {
           return finish(false, "no_balance");
         }
       }
-      // No llegó el saldo todavía — un reintento: mandar "1" más y escuchar.
       if (!retry("balance", 1)) {
         if (speech) state.lastSpeech = speech.slice(0, 300);
         return finish(false, "no_balance");
@@ -412,17 +367,10 @@ export function buildSaldoTwiml(params: {
   }
 }
 
-// ── Mensajes de fallo para el usuario ────────────────────────────────────────
-
-/**
- * Convierte el `failReason` del estado final del SM en un mensaje en español
- * específico para el usuario de Telegram.
- */
 export function saldoFailureMessage(state: SaldoState): string {
   switch (state.failReason) {
     case "card_rejected":
     case "transfer":
-      // El IVR rechazó la tarjeta o transfirió a un agente: indica bloqueo de clave.
       return "🥺Lo siento mucho parece que tú tarjeta tiene bloqueo de clave intenta con otra 🙏";
     case "service_unavailable":
       return "😯Parece que el sistema del banco no está disponible en este momento";

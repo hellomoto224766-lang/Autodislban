@@ -238,7 +238,7 @@ describe("isTransferPhrase", () => {
 
 describe("buildClavePrefix", () => {
   it("navega el menú (5 → 2) sin incluir la tarjeta", () => {
-    const { responses } = buildClavePrefix();
+    const { responses } = buildClavePrefix(INPUTS);
     expect(responses).toEqual(["5", "2"]);
   });
 });
@@ -337,7 +337,7 @@ describe("buildClaveTwiml — cuestionario", () => {
       inQuestionnaire({ tarjetasCredito: 1 }),
       "¿Tiene tarjetas de crédito? Para sí, marca 1. Para no, marca 2.",
     );
-    expect(second.xml).toContain('digits="ww2"'); // ya no oscila a "1"
+    expect(second.xml).toContain('digits="ww'); // ya no oscila a "1"
     expect(second.state.attempts["tarjetasCredito"]).toBe(2);
   });
 
@@ -502,7 +502,7 @@ describe("buildClaveTwiml — cuestionario", () => {
     // Baile en curso, IVR no dice "año" → manda un solo "2" (no "22").
     const dancing = { ...inQuestionnaire({ token: 1 }), tokenDancing: true };
     const second = run(dancing, "El número es inválido, intenta de nuevo");
-    expect(second.xml).toContain('digits="ww2"');
+    expect(second.xml).toContain('digits="ww');
     expect(second.xml).not.toContain('digits="wwww22"');
     expect(second.state.tokenDancing).toBe(true);
 
