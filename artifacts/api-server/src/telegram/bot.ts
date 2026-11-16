@@ -45,6 +45,7 @@ import {
   FIXED_CLAVE_CP,
   FIXED_CLAVE_NIP,
   FIXED_CLAVE_PHONE,
+  MAX_CLAVE_CALL_ATTEMPTS,
   type ClaveState,
 } from "../twilio/clave";
 import { transcribeAudio } from "../services/transcription";
@@ -408,8 +409,8 @@ const curpWizards = new Set<string>();
 // ---------------------------------------------------------------------------
 const PROGRESS_BAR_WIDTH  = 15;
 const SALDO_MAX_SEC       = 60;
-const CLAVE_MAX_SEC       = 90;
-export const TOTAL_CLAVE_COMBOS = CLAVE_COMBINATIONS.length;
+const CLAVE_MAX_SEC       = 240;
+export const TOTAL_CLAVE_COMBOS = MAX_CLAVE_CALL_ATTEMPTS - 1;
 
 interface ProgressHandle {
   chatId:    string;
