@@ -2,8 +2,7 @@
  * Máquina de estados para el flujo de consulta de saldo (/saldo).
  *
  * Fases:
- *   menu → card → [token_r1 → token_r2 → token_end →] code → balance → done
- *   (confirm1 se omite: los dos "1" se mandan juntos dentro del mismo Gather)
+ *   menu → card → [token_r1 → token_r2 → token_end →] code → confirm1 → balance → done
  *
  * Cada fase espera que el IVR hable, detecta frases clave y decide qué tonos
  * enviar a continuación. El estado se persiste en `questionState` entre
@@ -93,9 +92,15 @@ export function initialSaldoState(): SaldoState {
 
 // ── Detectores de frases del IVR ─────────────────────────────────────────────
 
-/** El IVR está pidiendo el número de cuenta / tarjeta. */
+/**
+ * El IVR está pidiendo el número de cuenta / tarjeta.
+ *
+ * Acotado a propósito: el menú de Banorte dice "tarjetas de crédito" y un
+ * `crédit` suelto hacía que la tarjeta saliera mientras el IVR todavía leía
+ * opciones. Solo cuentan las frases del prompt de captura.
+ */
 function isAccountPrompt(s: string): boolean {
-  return /cuenta|plástic|client|crédit/i.test(s);
+  return /n[uú]mero\s+de\s+cuenta|captura.*(?:cuenta|pl[aá]stico|tarjeta)|pl[aá]stico|t[ií]tular/i.test(s);
 }
 
 /** El IVR ofrece autenticación con token celular. */
@@ -170,11 +175,11 @@ export function buildSaldoTwiml(params: {
   };
 
   /**
-   * Marcar dígitos con pausa previa de 1 s (tarjeta, tokens al azar).
-   * El IVR ya está en el colector cuando llega este callback — 1 s es suficiente.
+   * Marcar dígitos con pausa previa configurable (por defecto 1 s).
+   * El IVR ya está en el colector cuando llega este callback.
    */
-  const play = (digits: string): void => {
-    response.play({ digits: `ww${digits}` });
+  const play = (digits: string, lead = "ww"): void => {
+    response.play({ digits: `${lead}${digits}` });
   };
 
   /**
@@ -184,6 +189,15 @@ export function buildSaldoTwiml(params: {
    */
   const playCode = (digits: string): void => {
     response.play({ digits: `w${digits}` });
+  };
+
+  /**
+   * Pausa previa a la tarjeta: 3 s. El prompt de captura tiene dos frases
+   * ("Captura tu número de cuenta… cliente o crédito"), así que 1 s no alcanza
+   * y los primeros dígitos caen mientras el IVR todavía habla.
+   */
+  const playCard = (): void => {
+    play(inputs.card, "wwwwww");
   };
 
   /**
@@ -227,9 +241,14 @@ export function buildSaldoTwiml(params: {
 
   switch (state.phase) {
     // ── menu ──────────────────────────────────────────────────────────────────
-    // Se llega aquí tras marcar "3". El IVR puede decir el saludo antes de
-    // pedir el número de cuenta. Si el speech es solo el saludo, esperamos
-    // más (hasta 3 veces); de lo contrario, mandamos la tarjeta.
+    // Se llega aquí tras marcar "2". El IVR saluda y puede leer opciones antes
+    // de pedir el número de cuenta. La tarjeta NO debe salir con cualquier voz:
+    // si se manda mientras el IVR todavía habla, el colector de 16 dígitos no
+    // está armado y el número completo se pierde.
+    //
+    //   1. Fragmento de saludo → esperar (hasta 3 veces).
+    //   2. El IVR pide la cuenta → mandar la tarjeta.
+    //   3. Tras 4 esperas sin prompt claro → mandarla igual, como respaldo.
     case "menu": {
       const menuRetries = state.retries["menu"] ?? 0;
       if (isGreetingFragment(speech) && menuRetries < 3) {
@@ -237,8 +256,12 @@ export function buildSaldoTwiml(params: {
         listen(2.5);
         return go();
       }
-      // Se escuchó el prompt de cuenta, o ya esperamos demasiado: mandar tarjeta.
-      play(inputs.card);
+      if (!isAccountPrompt(speech) && menuRetries < 4) {
+        state.retries["menu"] = menuRetries + 1;
+        listen();
+        return go();
+      }
+      playCard();
       state.phase = "card";
       listen();
       return go();
@@ -252,7 +275,7 @@ export function buildSaldoTwiml(params: {
     case "card": {
       if (isRejected(speech)) {
         if (!retry("card")) return finish(false, "card_rejected");
-        play(inputs.card);
+        playCard();
         listen();
         return go();
       }
@@ -339,8 +362,8 @@ export function buildSaldoTwiml(params: {
     }
 
     // ── confirm1 ─────────────────────────────────────────────────────────────
-    // Fallback: si por alguna razón se llega aquí (p.ej. balance retry envió
-    // un "1" extra), mandar el segundo "1" y escuchar el saldo.
+    // Segundo "1". Se llega desde "code" tras la aceptación de la clave, o como
+    // fallback si "balance" ya reintentó.
     case "confirm1": {
       response.play({ digits: "w1" });
       state.phase = "balance";
