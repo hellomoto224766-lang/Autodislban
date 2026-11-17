@@ -69,23 +69,21 @@ export function extractAmount(phrase: string): string | null {
     return "$" + addThousandsSep(pesos) + (cents === null ? "" : "." + String(cents).padStart(2, "0"));
   }
 
-  const tokens = (m[1] ?? "").trim().split(/\s+/);
-
-  let pesoInt: number;
-  if (tokens[0] && /^\d{1,3}(\.\d{3})+$/.test(tokens[0])) {
-    // Formato español con punto-miles: "18.000" → 18000; ignorar ruido posterior.
-    pesoInt = parseInt(tokens[0].replace(/\./g, ""), 10);
-  } else {
-    // Speech-rec parte el número con espacios: "46 1854" → "461854".
-    pesoInt = parseInt((m[1] ?? "").replace(/[\s.,]/g, ""), 10);
+  // Normaliza el numero: separador de miles con coma o punto y decimales
+  // opcionales. "1,078.10" -> 1078 y 10 centavos; "145.158" -> 145158.
+  const raw = (m[1] ?? "").trim().replace(/\s+/g, "");
+  const decimalMatch = /[.,](\d{1,2})$/.exec(raw);
+  let intPart = raw;
+  let centsFromNumber = "";
+  if (decimalMatch && !/^\d{1,3}([.,]\d{3})+$/.test(raw)) {
+    intPart = raw.slice(0, decimalMatch.index);
+    centsFromNumber = decimalMatch[1]!;
   }
-
+  const pesoInt = parseInt(intPart.replace(/[.,]/g, ""), 10);
   if (isNaN(pesoInt)) return null;
 
-  // Centavos: quedarse solo con los primeros 2 dígitos para ignorar ruido.
-  // Si el IVR dicto los centavos en el fragmento siguiente, se buscan ahi.
   const centsFromPhrase = /(\d{1,2})\s*centavos/i.exec(phrase)?.[1];
-  const rawCents = m[2]?.trim().replace(/\s+/g, "") ?? centsFromPhrase ?? "";
+  const rawCents = m[2]?.trim().replace(/\s+/g, "") ?? centsFromNumber ?? centsFromPhrase ?? "";
   const cents = rawCents.slice(0, 2);
 
   return cents ? "$" + addThousandsSep(pesoInt) + "." + cents : "$" + addThousandsSep(pesoInt);
