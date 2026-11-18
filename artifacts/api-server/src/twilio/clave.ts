@@ -990,6 +990,15 @@ export function buildClaveTwiml(params: BuildClaveParams): BuildClaveResult {
   // Si el IVR rechaza el 2do intento → colgar de inmediato y dejar que
   // handleStatus inicie la próxima llamada con la siguiente combinación.
   const attempt = state.attempts[key] ?? 0;
+      const tailCue =
+        key === "fechaNac" ? /\ba[nñ]o\b/i
+        : key === "cp" ? /postal/i
+        : key === "telefono" ? /tel[eé]fono/i
+        : key === "nip" ? /\bnip\b/i
+        : undefined;
+      if (tailCue && attempt === 0 && speechResult.length < 70 && !tailCue.test(sr)) {
+        return keepListening();
+      }
 
   // Eco de confirmación de otrasTarjetas: tras recibir el DTMF el IVR repite la
   // opción elegida con una frase muy corta, ej. "otras tarjetas marca dos" (24
