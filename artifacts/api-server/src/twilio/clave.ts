@@ -2,8 +2,6 @@ import twilio from "twilio";
 import {
   isInvalidSpeech,
   listenThen,
-  RANDOM_TOKEN_LENGTH,
-  seededDigits,
 } from "./twiml";
 
 /**
@@ -736,19 +734,23 @@ export function buildClaveTwiml(params: BuildClaveParams): BuildClaveResult {
       // El IVR sigue pidiendo el token (o avisa que no recibió nada): hay que
       // seguir mandando tokens falsos. Antes se quedaba mudo y el IVR repetía
       // "para escuchar nuevamente marca uno" hasta transferir a un ejecutivo.
+      // El IVR ya se rindio con el token: salir del baile SIN colgar y seguir
+      // con el cuestionario (o con la clave, en el flujo de saldo).
+      if (/no podemos continuar sin una respuesta/i.test(speechResult)) {
+        state.tokenDancing = false;
+        state.tokenDancingCount = 0;
+        state.attempts["token"] = 2;
+        return keepListening();
+      }
       const danceCount = state.tokenDancingCount ?? 0;
       if (danceCount < MAX_TOKEN_DANCE) {
-        playDigits(
-          response,
-          seededDigits(seed, 3 + danceCount, RANDOM_TOKEN_LENGTH),
-          "token",
-        );
+        // Siempre un solo "2": si el IVR repite el prompt es porque no lo
+        // capturo, y se vuelve a contestar igual.
+        response.play({ digits: "ww2" });
         state.tokenDancingCount = danceCount + 1;
-        // El baile también consume el tope anti-bucle del cuestionario.
         state.qcount += 1;
         return keepListening();
       }
-      // Se agotaron los tokens: rendirse y dejar que el IVR avance solo.
       state.tokenDancing = false;
       state.tokenDancingCount = 0;
     }

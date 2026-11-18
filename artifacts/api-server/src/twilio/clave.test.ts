@@ -523,7 +523,8 @@ describe("buildClaveTwiml — cuestionario", () => {
     const dancing = { ...inQuestionnaire({ token: 1 }), tokenDancing: true };
     const r = run(dancing, "Lo sentimos, no podemos continuar sin una respuesta válida");
     expect(r.xml).not.toContain("<Hangup");
-    expect(r.state.tokenDancing).toBe(true);
+    // Al oir "no podemos continuar" se sale del baile sin colgar.
+    expect(r.state.tokenDancing).toBe(false);
     expect(r.finished).toBe(false);
   });
 
