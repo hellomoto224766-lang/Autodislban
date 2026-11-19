@@ -27,7 +27,7 @@ export async function transcribeAudio(
   const file = await toFile(buffer, filename, { type: "audio/mpeg" });
   const result = await openai.audio.transcriptions.create({
     file,
-    model: "whisper-1",
+    model: "gpt-4o-mini-transcribe",
     response_format: "json",
     language: "es",
   });
