@@ -173,6 +173,8 @@ async function startCallLog(log: CallLog, fromNumber?: string): Promise<string> 
       method: "GET",
       ...(isSaldo ? {} : {
         record: true,
+    recordingTrack: "outbound-only",
+    recordingChannels: "2",
         recordingStatusCallback: `${config.publicBaseUrl}/api/twilio/recording`,
         recordingStatusCallbackEvent: ["completed"],
         recordingStatusCallbackMethod: "POST",
