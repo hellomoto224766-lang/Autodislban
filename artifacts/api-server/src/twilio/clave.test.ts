@@ -480,7 +480,8 @@ describe("buildClaveTwiml — cuestionario", () => {
       inQuestionnaire(),
       "¿En los últimos cinco días realizaste alguna compra en comercio físico?",
     );
-    expect(early.xml).toMatch(/digits="w{4,}2"/);
+    expect(early.xml).toContain("<Redirect");
+    expect(early.xml).not.toMatch(/digits="w/);
     const full = run(
       inQuestionnaire(),
       "¿En los últimos cinco días realizaste alguna compra en comercio físico? Para sí, marca 1. Para no, marca 2.",

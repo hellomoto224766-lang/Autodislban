@@ -779,7 +779,8 @@ export function buildClaveTwiml(params: BuildClaveParams): BuildClaveResult {
   // Se excluye el paso 0 del prefijo porque ahí la voz es el menú principal, que
   // suele listar la opción "para hablar con un ejecutivo…" sin ser transferencia.
   const isMainMenu = state.phase === "prefix" && state.prefixStep === 0;
-  if (!isMainMenu && isTransferPhrase(speechResult)) {
+  const earlyKey = classifyQuestion(speechResult);
+  if (!isMainMenu && earlyKey === null && isTransferPhrase(speechResult)) {
     if (isServiceUnavailablePhrase(speechResult)) {
       state.failReason = "service_unavailable";
       state.failPhrase = speechResult.slice(0, 200).trim();
@@ -1050,6 +1051,15 @@ export function buildClaveTwiml(params: BuildClaveParams): BuildClaveResult {
     attempt > 0 &&
     !OPTION_CUE.test(speechResult.toLowerCase())
   ) {
+    return keepListening();
+  }
+
+  // Las preguntas de si/no cierran con "para no marca dos". Si el texto todavia
+  // no trae la segunda opcion, el prompt sigue leyendose y hay que esperar.
+  const esOpcion =
+    key === "otrasTarjetas" || key === "compra" || key === "otraCompra" ||
+    key === "hipotecario" || key === "automotriz" || key === "banca";
+  if (esOpcion && attempt === 0 && speechResult.length < 90 && !/para\s+no\b|marca\s+dos|marcados/i.test(sr)) {
     return keepListening();
   }
 
