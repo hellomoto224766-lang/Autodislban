@@ -66,6 +66,8 @@ export interface ClaveState {
   tokenDancing: boolean;
   /** Tokens falsos enviados en el baile (tope anti-bucle). */
   tokenDancingCount?: number;
+  tailKey?: string;
+  tailWaits?: number;
   /**
    * Razón de fallo opcional. "service_unavailable" cuando el IVR reportó que
    * su sistema no está disponible (vs. un rechazo de datos del usuario).
@@ -198,7 +200,16 @@ export const MAX_QUESTION_CALLBACKS = 40;
  * agrega retraso y hace que los tonos lleguen después de que el banco cierre el
  * colector.
  */
-const QUESTIONNAIRE_SPEECH_TIMEOUT: "auto" = "auto";
+function normalizeExpiry(raw: string | undefined): string {
+  const parts = (raw ?? "").split(/\D+/).filter(Boolean);
+  if (parts.length < 2) {
+    const d = (raw ?? "").replace(/\D/g, "");
+    return d.length === 3 ? `0${d}` : d;
+  }
+  return `${parts[0]!.padStart(2, "0")}${parts[1]!.slice(-2)}`;
+}
+
+const QUESTIONNAIRE_SPEECH_TIMEOUT: number = 1;
 
 /** Tokens falsos máximos antes de rendirse con el baile del token. */
 const MAX_TOKEN_DANCE = 2;
@@ -721,7 +732,7 @@ export function buildClaveTwiml(params: BuildClaveParams): BuildClaveResult {
     if (danceKey === "vencimiento") {
       state.tokenDancing = false;
       state.tokenDancingCount = 0;
-      response.play({ digits: `ww${inputs.expiry}` });
+      response.play({ digits: `ww${normalizeExpiry(inputs.expiry)}` });
       state.attempts["vencimiento"] = (state.attempts["vencimiento"] ?? 0) + 1;
       return keepListening();
     }
@@ -975,7 +986,7 @@ export function buildClaveTwiml(params: BuildClaveParams): BuildClaveResult {
       key === "card"
         ? inputs.card
         : key === "vencimiento"
-          ? inputs.expiry
+          ? normalizeExpiry(inputs.expiry)
           : inputs.cvv;
     if (key === "card") {
       // Primer envío: 3 s para que el IVR abra su colector tras el prompt.
@@ -1059,9 +1070,12 @@ export function buildClaveTwiml(params: BuildClaveParams): BuildClaveResult {
   const esOpcion =
     key === "otrasTarjetas" || key === "compra" || key === "otraCompra" ||
     key === "hipotecario" || key === "automotriz" || key === "banca";
-  if (esOpcion && attempt === 0 && speechResult.length < 90 && !/para\s+no\b|marca\s+dos|marcados/i.test(sr)) {
-    return keepListening();
-  }
+        const tailWaited = state.tailKey === key ? (state.tailWaits ?? 0) : 0;
+      if (esOpcion && attempt === 0 && tailWaited < 1 && speechResult.length < 90 && !/para\s+no\b|marca\s+dos|marcados|marcador/i.test(sr)) {
+        state.tailKey = key;
+        state.tailWaits = tailWaited + 1;
+        return keepListening();
+      }
 
   if (attempt >= 2) {
     state.failReason = "question_attempts_exhausted";
