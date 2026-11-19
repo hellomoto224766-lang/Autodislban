@@ -595,6 +595,7 @@ function playDigits(
   key: QuestionKey | "personal" = "personal",
   attempt = 0,
 ): void {
+  console.log(JSON.stringify({ msg: "play", key: arguments[2], digits: arguments[1] }));
   const lead =
     key === "token"
       ? "ww"
