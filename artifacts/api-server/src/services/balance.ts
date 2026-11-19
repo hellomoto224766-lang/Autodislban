@@ -33,39 +33,36 @@ function addThousandsSep(n: number): string {
  *   • Número partido por espacios: "46 1854 pesos"
  *     → une todos los tokens → $461,854
  */
-  const units: Record<string, number> = {
-    cero: 0, un: 1, uno: 1, una: 1, dos: 2, tres: 3, cuatro: 4, cinco: 5,
-    seis: 6, siete: 7, ocho: 8, nueve: 9, diez: 10, once: 11, doce: 12,
-    trece: 13, catorce: 14, quince: 15, dieciseis: 16, dieciséis: 16,
-    diecisiete: 17, dieciocho: 18, diecinueve: 19, veinte: 20,
-    treinta: 30, cuarenta: 40, cincuenta: 50, sesenta: 60, setenta: 70,
-    ochenta: 80, noventa: 90, cien: 100, ciento: 100, doscientos: 200,
-    trescientos: 300, cuatrocientos: 400, quinientos: 500, seiscientos: 600,
-    setecientos: 700, ochocientos: 800, novecientos: 900,
-  };
-  const parseWords = (value: string): number | null => {
-    if (/^\d+$/.test(value.trim())) return Number(value.trim());
-    let total = 0, group = 0;
-    for (const word of value.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").split(/\s+/)) {
-      if (word === "y" || word === "con") continue;
-      if (word === "mil") { total += (group || 1) * 1000; group = 0; continue; }
-      const n = units[word];
-      if (n === undefined) return null;
-      group += n;
-    }
-    return total + group;
-  };
-
 export function extractAmount(phrase: string): string | null {
   const m =
-    /es\s+(?:de\s+)?([\d][\d\s.,]*(?:\s*mil\s+[\d\s.,]*)?)\s*pesos(?:\s+y\s*([\d\s]+?)\s*centavos)?/i.exec(phrase)
-    ??
     /es\s+de\s+([\d\s.,]+?)\s*pesos(?:\s+y\s+([\d\s]+?)\s*centavos)?/i.exec(
       phrase,
     );
   if (!m) {
     const words = /(?:saldo(?:\s+disponible)?\s+es\s+de)\s+(.+?)\s+pesos(?:\s+(?:con|y)\s+(.+?)\s+centavos)?/i.exec(phrase);
     if (!words) return null;
+    const units: Record<string, number> = {
+      cero: 0, un: 1, uno: 1, una: 1, dos: 2, tres: 3, cuatro: 4, cinco: 5,
+      seis: 6, siete: 7, ocho: 8, nueve: 9, diez: 10, once: 11, doce: 12,
+      trece: 13, catorce: 14, quince: 15, dieciseis: 16, dieciséis: 16,
+      diecisiete: 17, dieciocho: 18, diecinueve: 19, veinte: 20,
+      treinta: 30, cuarenta: 40, cincuenta: 50, sesenta: 60, setenta: 70,
+      ochenta: 80, noventa: 90, cien: 100, ciento: 100, doscientos: 200,
+      trescientos: 300, cuatrocientos: 400, quinientos: 500, seiscientos: 600,
+      setecientos: 700, ochocientos: 800, novecientos: 900,
+    };
+    const parseWords = (value: string): number | null => {
+      if (/^\d+$/.test(value.trim())) return Number(value.trim());
+      let total = 0, group = 0;
+      for (const word of value.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").split(/\s+/)) {
+        if (word === "y" || word === "con") continue;
+        if (word === "mil") { total += (group || 1) * 1000; group = 0; continue; }
+        const n = units[word];
+        if (n === undefined) return null;
+        group += n;
+      }
+      return total + group;
+    };
     const pesos = parseWords(words[1]!);
     if (pesos === null) return null;
     const cents = words[2] ? parseWords(words[2]) : null;
@@ -75,19 +72,6 @@ export function extractAmount(phrase: string): string | null {
   // Normaliza el numero: separador de miles con coma o punto y decimales
   // opcionales. "1,078.10" -> 1078 y 10 centavos; "145.158" -> 145158.
   const raw = (m[1] ?? "").trim().replace(/\s+/g, "");
-  // Cifra dictada en palabras ("100 mil 23 pesos"): la resuelve el parser
-  // de palabras, que ya suma despues de "mil".
-  if (/[a-zñ]/i.test(raw)) {
-    const enPalabras = parseWords((m[1] ?? "").trim());
-    if (enPalabras === null) return null;
-    const centsPalabras =
-      m[2]?.replace(/\D/g, "").slice(0, 2) ??
-      /(\d{1,2})\s*centavos/i.exec(phrase)?.[1] ??
-      "";
-    return centsPalabras
-      ? `$${addThousandsSep(enPalabras)}.${centsPalabras}`
-      : `$${addThousandsSep(enPalabras)}`;
-  }
   const decimalMatch = /[.,](\d{1,2})$/.exec(raw);
   let intPart = raw;
   let centsFromNumber = "";
