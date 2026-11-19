@@ -761,7 +761,20 @@ export function buildClaveTwiml(params: BuildClaveParams): BuildClaveResult {
   // Se excluye el paso 0 del prefijo porque ahí la voz es el menú principal, que
   // suele listar la opción "para hablar con un ejecutivo…" sin ser transferencia.
   const isMainMenu = state.phase === "prefix" && state.prefixStep === 0;
-  if (!isMainMenu && isTransferPhrase(speechResult)) {
+  const tx = (speechResult ?? "").toLowerCase();
+  if (
+    (state.attempts.token ?? 0) >= 1 &&
+    /le\s+recordamos\s+que\s+su\s+clave|es\s+la\s+llave\s+que\s+le\s+permite|servicios\s+automatizados\s+del\s+centro\s+de\s+contacto/.test(tx) &&
+    !/su\s+llamada\s+ser[aá]|ser[aá]s\s+atendid|ejecutiv|asesor|operador|transferi/.test(tx)
+  ) {
+    state.tokenDancing = false;
+    state.tokenDancingCount = 0;
+    state.attempts.token = 2;
+    return keepListening();
+  }
+
+  const earlyKey = classifyQuestion(speechResult);
+  if (!isMainMenu && earlyKey === null && isTransferPhrase(speechResult)) {
     if (isServiceUnavailablePhrase(speechResult)) {
       state.failReason = "service_unavailable";
       state.failPhrase = speechResult.slice(0, 200).trim();
