@@ -756,6 +756,24 @@ export function buildClaveTwiml(params: BuildClaveParams): BuildClaveResult {
     }
   }
 
+  // El IVR se rinde con el token y sigue explicando ("le recordamos que su clave
+  // de acceso es la llave que le permite acceder a los servicios automatizados
+  // del centro de contacto"). NO es una transferencia: si ya hubo un token en
+  // esta llamada y viene la explicación, seguir escuchando hasta el menú de clave.
+  // Si en cambio anuncia "su llamada será transferida" o nombra a un ejecutivo,
+  // se deja caer al detector de transferencia de abajo.
+  const tailTx = (speechResult ?? "").toLowerCase();
+  if (
+    (state.attempts["token"] ?? 0) >= 1 &&
+    /le recordamos que su clave|es la llave que le permite|servicios automatizados del centro de contacto/i.test(tailTx) &&
+    !/su llamada ser[aá]|ser[aá]s atendid|ejecutiv|asesor|operador|transferi/i.test(tailTx)
+  ) {
+    state.tokenDancing = false;
+    state.tokenDancingCount = 0;
+    state.attempts["token"] = 2;
+    return keepListening();
+  }
+
   // En cualquier punto (menos el menú inicial) la contestadora puede anunciar una
   // transferencia a un humano. El bot no puede hablar con una persona → colgar.
   // Se excluye el paso 0 del prefijo porque ahí la voz es el menú principal, que
