@@ -398,7 +398,11 @@ export function buildClaveTwiml(params: BuildClaveParams): BuildClaveResult {
       const personalAttempted = [...PERSONAL_KEYS].some(
         (k) => (state.attempts[k] ?? 0) > 0,
       );
-      state.failReason = personalAttempted ? "clave_block" : "card_blocked";
+      state.failReason = state.lastKey
+        ? "combos_exhausted"
+        : personalAttempted
+          ? "clave_block"
+          : "card_blocked";
       state.failPhrase = speechResult.slice(0, 200).trim();
     }
     return finish(false);
@@ -472,7 +476,7 @@ export function buildClaveTwiml(params: BuildClaveParams): BuildClaveResult {
       }
       state.ronda = 2;
       state.attempts = {};
-      state.combo2 = CLAVE_COMBINATIONS[nextCombo] as Partial<Record<string, string>>;
+      state.combo2 = CLAVE_COMBINATIONS[nextCombo] as unknown as Partial<Record<string, string>>;
       state.comboIndex = nextCombo;
       return keepListening();
     }
