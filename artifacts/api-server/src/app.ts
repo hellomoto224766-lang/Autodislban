@@ -36,6 +36,22 @@ app.use(express.urlencoded({ extended: true }));
 // 503 asks Telegram to redeliver without letting Telegraf cache a failed getMe.
 app.post("/api/telegram/webhook", telegramWebhookReady(bot), bot.webhookCallback("/api/telegram/webhook"));
 
+// SWML para agentes de SignalWire: fuera del guard de firma de Twilio.
+app.all("/api/signalwire/swml", (_req, res) => {
+  res.type("application/yaml").send(
+    [
+      "version: 1.0.0",
+      "sections:",
+      "  main:",
+      "    - answer: {}",
+      "    - play:",
+      '        url: "say:Hola, prueba de SignalWire"',
+      "    - hangup: {}",
+      "",
+    ].join("\n"),
+  );
+});
+
 app.use("/api", router);
 
 export default app;

@@ -154,6 +154,11 @@ function twilioSignatureGuard(
   res: Response,
   next: NextFunction,
 ): void {
+  if (req.path.startsWith("/signalwire")) {
+    next();
+    return;
+  }
+
   if (!config.validateTwilioSignature) {
     next();
     return;
