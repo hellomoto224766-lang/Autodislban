@@ -195,7 +195,7 @@ describe("GET /api/twilio/twiml", () => {
     mockRows = [{ id: 1, extension: "1234", includeToken: true, callToken: token, callType: "balance" }];
     const res = await fetch(`${baseUrl}/api/twilio/twiml?t=${token}`);
     const body = await res.text();
-    expect(body).toContain('<Play digits="www2"');
+    expect(body).toContain('<Play digits="ww2"');
     expect(mockUpdateCalls[0]?.["questionState"]).toMatchObject({ phase: "card" });
   });
 
@@ -205,7 +205,7 @@ describe("GET /api/twilio/twiml", () => {
     mockRows = [{ id: 40, extension: encryptField(realCard), includeToken: false, callToken: token, callType: "saldo", questionState: { phase: "card", retries: {}, succeeded: false } }];
     const res = await fetch(`${baseUrl}/api/twilio/twiml?t=${token}`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ SpeechResult: "Captura tu número de cuenta, plástico o crédito." }).toString() });
     const body = await res.text();
-    expect(body).toContain(`<Play digits="WWWWWWWWW${realCard}"`);
+    expect(body).toContain(`<Play digits="ww${realCard}"`);
     expect(body).not.toContain("v1:");
     expect(mockUpdateCalls[0]?.["questionState"]).toMatchObject({ phase: "afterCard" });
   });
@@ -232,7 +232,7 @@ describe("GET /api/twilio/twiml", () => {
     mockRows = [{ id: 32, chatId: "555", extension: "4111111111111111", includeToken: false, callToken: token, callType: "saldo", questionState: { phase: "card", retries: {}, succeeded: false } }];
     const res = await fetch(`${baseUrl}/api/twilio/twiml?t=${token}`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ SpeechResult: "Captura tu clave de acceso de seis dígitos." }).toString() });
     const body = await res.text();
-    expect(body).toContain(`<Play digits="w${ACCESS_CODE}"`);
+    expect(body).toContain(`<Play digits="ww${ACCESS_CODE}"`);
     expect(mockUpdateCalls[0]?.["questionState"]).toMatchObject({ phase: "awaitCue" });
   });
 

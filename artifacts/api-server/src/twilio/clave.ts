@@ -1,3 +1,4 @@
+import { logger } from "../lib/logger";
 import twilio from "twilio";
 import { isInvalidSpeech, listenThen } from "./twiml";
 
@@ -273,10 +274,10 @@ export interface BuildClaveResult {
 }
 
 const LEAD_BY_KEY: Record<string, [string, string]> = {
-  card: ["WWWWWW", "WWWWWWW"],
-  token: ["WWWWWW", "WWWWWWW"],
-  vencimiento: ["WWWWWW", "WWWWWWW"],
-  cvv: ["WWWWWW", "WWWWWWW"],
+  card: ["ww", "ww"],
+  token: ["ww", "ww"],
+  vencimiento: ["ww", "ww"],
+  cvv: ["ww", "ww"],
 };
 
 function playDigits(
@@ -286,7 +287,8 @@ function playDigits(
   attempt = 0,
 ): void {
   const pair = LEAD_BY_KEY[key];
-  const lead = pair ? pair[attempt >= 1 ? 1 : 0] : "w";
+  const lead = pair ? pair[attempt >= 1 ? 1 : 0] : "ww";
+  logger.info({ key, digits, lead }, "envia digitos");
   response.play({ digits: `${lead}${digits}` });
 }
 
@@ -305,13 +307,13 @@ function playOptionDigits(
   speechResult: string,
 ): void {
   if (key === "otrasTarjetas") {
-    response.play({ digits: `wwww${digits}` });
+    response.play({ digits: `ww${digits}` });
     return;
   }
   const heardOptions = OPTION_CUE.test((speechResult ?? "").toLowerCase());
   const isRetry = /no fue recibida|escuchar nuevamente|no es correcta|intenta de nuevo|inv[aá]lid/i.test(speechResult ?? "");
   const waitTail = YESNO_KEYS.has(key) && !heardOptions && !isRetry;
-  const lead = waitTail ? "wwwwwww" : "ww";
+  const lead = waitTail ? "ww" : "ww";
   response.play({ digits: `${lead}${digits}` });
 }
 
@@ -487,7 +489,7 @@ export function buildClaveTwiml(params: BuildClaveParams): BuildClaveResult {
   }
 
   if (isSuccessPhrase(speechResult)) {
-    response.play({ digits: `2wwww${newClave}` });
+    response.play({ digits: `2ww${newClave}` });
     state.phase = "confirm";
     return keepListening();
   }
@@ -524,7 +526,7 @@ export function buildClaveTwiml(params: BuildClaveParams): BuildClaveResult {
     const digits =
       key === "card" ? inputs.card : key === "vencimiento" ? inputs.expiry : inputs.cvv;
     if (key === "card") {
-      response.play({ digits: `${n > 0 ? "WWWWWWW" : "WWWWWW"}${digits}` });
+      response.play({ digits: `${n > 0 ? "ww" : "ww"}${digits}` });
     } else {
       playDigits(response, digits, key, n);
     }
