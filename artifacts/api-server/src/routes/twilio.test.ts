@@ -205,7 +205,7 @@ describe("GET /api/twilio/twiml", () => {
     mockRows = [{ id: 40, extension: encryptField(realCard), includeToken: false, callToken: token, callType: "saldo", questionState: { phase: "card", retries: {}, succeeded: false } }];
     const res = await fetch(`${baseUrl}/api/twilio/twiml?t=${token}`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ SpeechResult: "Captura tu número de cuenta, plástico o crédito." }).toString() });
     const body = await res.text();
-    expect(body).toContain(`<Play digits="ww${realCard}"`);
+    expect(body).toContain(`<Play digits="WWWWWWWWW${realCard}"`);
     expect(body).not.toContain("v1:");
     expect(mockUpdateCalls[0]?.["questionState"]).toMatchObject({ phase: "afterCard" });
   });
