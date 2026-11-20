@@ -287,8 +287,9 @@ export function buildSaldoTwiml(params: {
 export function saldoFailureMessage(state: SaldoState): string {
   switch (state.failReason) {
     case "card_rejected":
+      return "🙃 No se logró capturar el número de cuenta, intenta con otra 🙏";
     case "transfer":
-      return "🥺Lo siento mucho parece que tú tarjeta tiene bloqueo de clave intenta con otra 🙏";
+      return "🙃 Lo siento mucho parece que tu tarjeta tiene bloqueo de clave intenta con otra 🙏";
     case "service_unavailable":
       return "😯Parece que el sistema del banco no está disponible en este momento";
     case "code_rejected":
