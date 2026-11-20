@@ -54,13 +54,16 @@ const CARD = /n[uú]mero\s+de\s+cuenta|pl[aá]stico|cliente\s+o\s+cr[eé]dito/i;
 const REJECTED = /inv[aá]lid|no\s+(?:fue\s+)?recibid|no\s+se\s+recibi[oó]|no\s+podemos\s+continuar/i;
 const EXPIRY = /vencimiento|dos\s+d[ií]gitos\s+para\s+el\s+mes/i;
 const CVV = /parte\s+posterior|tres\s+[uú]ltimos|c[oó]digo\s+de\s+seguridad/i;
-const SALDO = /\btu\s+saldo\b/i;
+const SALDO = /tu\s+saldo\s+(disponible|retenido)|saldo\s+(disponible|retenido)/i;
 const CUE_SALDO = /para\s+escuchar\s+tu\s+saldo|escuchar\s+tu\s+saldo/i;
 const END_SALDO = /para\s+escuchar\s+nuevamente/i;
 const CONTINUAR3 = /para\s+continuar[\s\S]{0,60}?(marca|marque|digita|digite)\s*(3|tres)\b/i;
 const MONOLOGO = /saldo\s+a\s+pagar|para\s+no\s+generar\s+intereses|fecha\s+l[ií]mite|pago\s+m[ií]nimo|para\s+cambiar\s+de\s+cuenta/i;
 
 const MAX_DANCE = 3;
+
+// En saldo solo cuenta una transferencia real, no cualquier "ejecutivo".
+const TRANSFER = /su\s+llamada\s+ser[aá]|ser[aá]s\s+atendid|transferi|no\s+podemos\s+continuar[\s\S]{0,140}(ejecutiv|transfer)/i;
 
 export function buildSaldoTwiml(params: {
   inputs: { card: string; accessCode: string; seed: string };
@@ -149,8 +152,9 @@ export function buildSaldoTwiml(params: {
     state.phase !== "monologue" &&
     state.phase !== "awaitCue" &&
     state.phase !== "balance" &&
+    state.phase !== "dance" &&
     !(state.phase === "afterCard" && MONOLOGO.test(speech));
-  if (zonaTransferible && isTransferPhrase(speech)) {
+  if (zonaTransferible && TRANSFER.test(speech)) {
     return finish(false, "transfer");
   }
 
@@ -183,19 +187,26 @@ export function buildSaldoTwiml(params: {
     }
 
     case "afterCard": {
-      if (EXPIRY.test(s) || CVV.test(s)) return finish(false, "needs_clave");
+      // Tarjeta rechazada: reenviarla.
+      if (REJECTED.test(s) && !CARD.test(s) && !CODE.test(s) && !TOKEN.test(s)) {
+        if (!retry("card", 3)) return finish(false, "card_rejected");
+        response.play({ digits: `ww${inputs.card}` });
+        listen();
+        return go();
+      }
+      if (TOKEN.test(s)) return startDance();
+      if (CODE.test(s)) return sendCode();
       if (SALDO.test(s)) {
         state.phase = "balance";
         state.balanceWaits = 0;
         return go();
       }
+      if (EXPIRY.test(s) || CVV.test(s)) return finish(false, "needs_clave");
       if (MONOLOGO.test(s) || CONTINUAR3.test(s)) {
         state.phase = "monologue";
         listen(20);
         return go();
       }
-      if (TOKEN.test(s)) return startDance();
-      if (CODE.test(s)) return sendCode();
       if (!retry("after_card_wait", 8)) return finish(false, "no_balance");
       listen(15);
       return go();
