@@ -472,7 +472,7 @@ export function buildClaveTwiml(params: BuildClaveParams): BuildClaveResult {
       }
       state.ronda = 2;
       state.attempts = {};
-      state.combo2 = CLAVE_COMBINATIONS[nextCombo] as unknown as Partial<Record<string, string>>;
+      state.combo2 = CLAVE_COMBINATIONS[nextCombo] as Partial<Record<string, string>>;
       state.comboIndex = nextCombo;
       return keepListening();
     }
