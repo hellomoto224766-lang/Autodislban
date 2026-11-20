@@ -114,7 +114,7 @@ export function buildSaldoTwiml(params: {
   };
 
   const startDance = (): BuildSaldoResult => {
-    response.play({ digits: "2" });
+    response.play({ digits: "ww2" });
     state.phase = "dance";
     state.danceCount = 1;
     listen();
@@ -152,7 +152,6 @@ export function buildSaldoTwiml(params: {
     state.phase !== "monologue" &&
     state.phase !== "awaitCue" &&
     state.phase !== "balance" &&
-    state.phase !== "dance" &&
     !(state.phase === "afterCard" && MONOLOGO.test(speech));
   if (zonaTransferible && TRANSFER.test(speech)) {
     return finish(false, "transfer");
@@ -160,7 +159,7 @@ export function buildSaldoTwiml(params: {
 
   switch (state.phase) {
     case "menu": {
-      response.play({ digits: "2" });
+      response.play({ digits: "www2" });
       state.phase = "card";
       listen();
       return go();
@@ -226,7 +225,7 @@ export function buildSaldoTwiml(params: {
       if (TOKEN.test(s) || REJECTED.test(s)) {
         const n = state.danceCount ?? 0;
         if (n < MAX_DANCE) {
-          response.play({ digits: "2" });
+          response.play({ digits: "ww2" });
           state.danceCount = n + 1;
           listen();
           return go();
