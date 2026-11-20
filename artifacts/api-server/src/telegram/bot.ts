@@ -1,3 +1,4 @@
+import { rotateNumbers } from "../services/outgoing-lines";
 import { Telegraf, Markup, type Context } from "telegraf";
 import { and, desc, eq, isNotNull } from "drizzle-orm";
 import { db, callLogsTable, authorizedUsersTable } from "@workspace/db";
@@ -699,7 +700,7 @@ export function retainCallProgress(oldSid: string, newSid: string, newAttempt: n
  */
 async function getFromNumbers(): Promise<string[]> {
   const stored = await getTwilioFromNumbers();
-  return stored.length > 0 ? stored : [config.twilio.phoneNumber];
+  return rotateNumbers(stored.length > 0 ? stored : [config.twilio.phoneNumber]);
 }
 
 /**

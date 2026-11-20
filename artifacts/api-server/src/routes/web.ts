@@ -5,6 +5,7 @@ import {
   type Request,
   type Response,
 } from "express";
+import { rotateNumbers } from "../services/outgoing-lines";
 import { and, desc, eq } from "drizzle-orm";
 import { db, authorizedUsersTable, callLogsTable, type CallLog } from "@workspace/db";
 import { bot } from "../telegram/bot";
@@ -362,7 +363,7 @@ async function effectiveSaldoClave(userId: string): Promise<string | null> {
 
 async function getFromNumbers(): Promise<string[]> {
   const numbers = await getTwilioFromNumbers();
-  return numbers.length > 0 ? numbers : [config.twilio.phoneNumber];
+  return rotateNumbers(numbers.length > 0 ? numbers : [config.twilio.phoneNumber]);
 }
 
 async function prepareClave(userId: string): Promise<{ nip: string; newClave: string } | null> {
