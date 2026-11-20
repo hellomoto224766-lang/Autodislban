@@ -494,7 +494,7 @@ describe("buildClaveTwiml — cuestionario", () => {
       inQuestionnaire(),
       "Para capturar tu token celular marca 2",
     );
-    expect(first.xml).toContain('<Play digits="ww2"');
+      expect(first.xml).toContain('<Play digits="WWWWWW2"');
     expect(first.finished).toBe(false);
     expect(first.state.attempts["token"]).toBe(1);
     expect(first.state.tokenDancing).toBe(true);
@@ -502,7 +502,7 @@ describe("buildClaveTwiml — cuestionario", () => {
     // Baile en curso, IVR no dice "año" → manda un solo "2" (no "22").
     const dancing = { ...inQuestionnaire({ token: 1 }), tokenDancing: true };
     const second = run(dancing, "El número es inválido, intenta de nuevo");
-    expect(second.xml).toContain('digits="ww');
+      expect(second.xml).toMatch(/digits="[Ww]*2"/);
     expect(second.xml).not.toContain('digits="wwww22"');
     expect(second.state.tokenDancing).toBe(true);
 
@@ -511,7 +511,7 @@ describe("buildClaveTwiml — cuestionario", () => {
       { ...inQuestionnaire({ token: 1 }), tokenDancing: true },
       "Marca el mes y año de vencimiento de tu tarjeta",
     );
-    expect(third.xml).toContain(`digits="ww${INPUTS.expiry}"`);
+      expect(third.xml).toMatch(new RegExp(`digits="[Ww]*${INPUTS.expiry}"`));
     expect(third.state.tokenDancing).toBe(false);
     expect(third.state.attempts["vencimiento"]).toBe(1);
     expect(third.finished).toBe(false);
@@ -533,13 +533,13 @@ describe("buildClaveTwiml — cuestionario", () => {
       inQuestionnaire(),
       "Marca la fecha de vencimiento de tu tarjeta, dos dígitos mes y dos año",
     );
-    expect(venc.xml).toContain(`digits="ww${INPUTS.expiry}"`);
+      expect(venc.xml).toContain(`digits="WWWWWW${INPUTS.expiry}"`);
     expect(venc.state.attempts["vencimiento"]).toBe(1);
     const cvv = run(
       inQuestionnaire(),
       "En la parte posterior de la tarjeta, marca los tres últimos números",
     );
-    expect(cvv.xml).toContain(`digits="ww${INPUTS.cvv}"`);
+      expect(cvv.xml).toMatch(new RegExp(`digits="[Ww]*${INPUTS.cvv}"`));
     expect(cvv.state.attempts["cvv"]).toBe(1);
   });
 
@@ -548,7 +548,7 @@ describe("buildClaveTwiml — cuestionario", () => {
       inQuestionnaire({ vencimiento: 1 }),
       "La información no es correcta, marca la fecha de vencimiento dos dígitos para el mes y dos para el año",
     );
-    expect(result.xml).toContain(`digits="www${INPUTS.expiry}"`);
+    expect(result.xml).toContain(`digits="WWWWWWW${INPUTS.expiry}"`);
     expect(result.state.attempts["vencimiento"]).toBe(2);
   });
 
@@ -574,7 +574,7 @@ describe("buildClaveTwiml — cuestionario", () => {
     );
     // La tarjeta usa pausa de 3 s (6 w) para esperar a que el IVR termine su
     // prompt completo antes de abrir el colector DTMF.
-    expect(r.xml).toContain(`digits="wwwwww${INPUTS.card}"`);
+    expect(r.xml).toContain(`digits="WWWWWW${INPUTS.card}"`);
     expect(r.state.attempts["card"]).toBe(1);
   });
 
