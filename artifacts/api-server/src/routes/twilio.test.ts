@@ -54,7 +54,7 @@ vi.mock("@workspace/db", () => ({
       set: (values: Record<string, unknown>) => ({
         where: () => {
           mockUpdateCalls.push(values);
-          return Promise.resolve();
+          const pr = Promise.resolve([{ id: "call-1" }]); return Object.assign(pr, { returning: () => Promise.resolve([{ id: "call-1" }]) });
         },
       }),
     }),
@@ -321,6 +321,7 @@ describe("GET /api/twilio/twiml", () => {
         SpeechResult: "Captura tu número de cuenta.",
       }).toString(),
     });
+    if (res.status !== 200) console.log((await res.clone().text()).slice(0, 900));
     expect(res.status).toBe(200);
     const body = await res.text();
     expect(body).toContain('<Play digits="ww4111111111111111"');
