@@ -10,6 +10,7 @@ import {
   type ClaveInputs,
   type ClaveState,
 } from "./clave";
+import { RANDOM_TOKEN_LENGTH, seededDigits } from "./twiml";
 
 const INPUTS: ClaveInputs = {
   card: "1234567890123456",
@@ -129,8 +130,8 @@ describe("classifyQuestion", () => {
 
   it("clasifica vencimiento con 'año' solo (speech truncado por el IVR)", () => {
     // El reconocimiento a veces solo captura el final del prompt.
-    expect(classifyQuestion("dos dígitos para el año")).toBe("vencimiento");
-    expect(classifyQuestion("Marca el año de tu tarjeta")).toBe("vencimiento");
+    expect(classifyQuestion("dos dígitos para el año")).toBe("vencimiento"); // 5 palabras ✓
+    expect(classifyQuestion("Marca el año de tu tarjeta")).toBe("vencimiento"); // 6 palabras ✓
     // Con la frase completa sigue funcionando.
     expect(
       classifyQuestion(
@@ -139,9 +140,7 @@ describe("classifyQuestion", () => {
     ).toBe("vencimiento");
   });
 
-  it("fragmento muy corto de 'año' también clasifica como vencimiento", () => {
-    // "año" solo ya alcanza: el IVR puede entregar únicamente la cola del prompt
-    // ("para el año") cuando el Gather adaptativo corta el bloque anterior.
+  it("fragmentos cortos de 'año' clasifican como vencimiento como en el bot de origen", () => {
     expect(classifyQuestion("para el año")).toBe("vencimiento");
     expect(classifyQuestion("el año")).toBe("vencimiento");
     expect(classifyQuestion("marca el año")).toBe("vencimiento");
@@ -160,12 +159,16 @@ describe("classifyQuestion", () => {
   it("nacimiento no se confunde con vencimiento aunque mencione 'mes' y 'año'", () => {
     // Prompt real del IVR (grabación): "Por favor, marca tu fecha de nacimiento,
     // dos dígitos para el día, dos dígitos para el mes y cuatro dígitos para el año."
+    // Antes de este fix, el check de '\baño\b' lo clasificaba como "vencimiento"
+    // porque nacimiento se evaluaba DESPUÉS de vencimiento.
     expect(
       classifyQuestion(
         "Por favor, marca tu fecha de nacimiento, dos dígitos para el día, dos dígitos para el mes y cuatro dígitos para el año.",
       ),
     ).toBe("fechaNac");
+    // Frase corta con solo "nacimiento" sigue funcionando.
     expect(classifyQuestion("Marca tu fecha de nacimiento")).toBe("fechaNac");
+    // Y sin "nacimiento", "año" solo sigue disparando vencimiento.
     expect(classifyQuestion("dos dígitos para el mes y dos dígitos para el año")).toBe(
       "vencimiento",
     );
@@ -202,6 +205,7 @@ describe("isSuccessPhrase", () => {
   });
 
   it("NO confunde el monólogo informativo del inicio con éxito", () => {
+    // Esta frase aparece antes de pedir tarjeta/vencimiento — no es éxito.
     expect(
       isSuccessPhrase(
         "Le recordamos que su clave de acceso es la llave que le permite acceder a los servicios automatizados del Centro de Contacto",
@@ -237,9 +241,10 @@ describe("isTransferPhrase", () => {
 });
 
 describe("buildClavePrefix", () => {
-  it("navega el menú (5 → 2) sin incluir la tarjeta", () => {
-    const { responses } = buildClavePrefix(INPUTS);
-    expect(responses).toEqual(["5", "2"]);
+  it("navega el menú (2 → 1) sin incluir la tarjeta", () => {
+    const { responses, ignoreInvalid } = buildClavePrefix(INPUTS);
+    expect(responses).toEqual(["2", "1"]);
+    expect([...ignoreInvalid]).toEqual([]);
   });
 });
 
@@ -252,10 +257,10 @@ describe("buildClaveTwiml — prefijo", () => {
     expect(r.finished).toBe(false);
   });
 
-  it("prefix envía el primer tono (5) y avanza", () => {
+  it("prefix envía el primer tono (2) y avanza", () => {
     const start = { ...initialClaveState(), phase: "prefix" as const };
     const r = run(start, "Bienvenido, marque una opción");
-      expect(r.xml).toMatch(/digits="w*5"/);
+    expect(r.xml).toContain('digits="w2"');
     expect(r.state.prefixStep).toBe(1);
   });
 
@@ -266,7 +271,7 @@ describe("buildClaveTwiml — prefijo", () => {
       "Para hablar con un ejecutivo marque 9. Para asignar clave marque 1",
     );
     expect(r.xml).not.toContain("<Hangup");
-      expect(r.xml).toMatch(/digits="w*5"/);
+    expect(r.xml).toContain('digits="w2"');
     expect(r.state.prefixStep).toBe(1);
   });
 
@@ -279,12 +284,12 @@ describe("buildClaveTwiml — prefijo", () => {
     expect(r.state.failReason).toBe("invalid_prefix_response");
   });
 
-  it("tras enviar el '2' (último paso del prefijo) pasa a questionnaire", () => {
+  it("tras enviar el '1' (último paso del prefijo) pasa a questionnaire", () => {
     // El prefijo ya no incluye la tarjeta: el cuestionario la envía cuando el
     // IVR la pide explícitamente.
     const atLast = { ...initialClaveState(), phase: "prefix" as const, prefixStep: 1 };
     const r = run(atLast, "obtener o cambiar tu clave, marca uno");
-      expect(r.xml).toMatch(/digits="w*2"/);
+    expect(r.xml).toContain('digits="w1"');
     expect(r.state.phase).toBe("questionnaire");
   });
 });
@@ -316,7 +321,7 @@ describe("buildClaveTwiml — cuestionario", () => {
     expect(second.xml).toContain('digits="ww0"');
   });
 
-  it("cuántas tarjetas: siempre '0' en ambos intentos (sin combo)", () => {
+  it("cuántas tarjetas: repite 0 si el IVR vuelve a preguntar", () => {
     const first = run(inQuestionnaire(), "¿Cuántas tarjetas de crédito cuenta?");
     expect(first.xml).toContain('digits="ww0"');
     expect(first.state.attempts["cuantasTarjetas"]).toBe(1);
@@ -324,10 +329,10 @@ describe("buildClaveTwiml — cuestionario", () => {
       inQuestionnaire({ cuantasTarjetas: 1 }),
       "¿Cuántas tarjetas de crédito cuenta?",
     );
-    expect(second.xml).toContain('digits="ww0"'); // ya no oscila a "1"
+    expect(second.xml).toContain('digits="ww0"');
   });
 
-  it("tarjetas de crédito: siempre '2' en ambos intentos (sin combo)", () => {
+  it("tarjetas de crédito: repite 2 si el IVR vuelve a preguntar", () => {
     const first = run(
       inQuestionnaire(),
       "¿Tiene tarjetas de crédito? Para sí, marca 1. Para no, marca 2.",
@@ -337,51 +342,54 @@ describe("buildClaveTwiml — cuestionario", () => {
       inQuestionnaire({ tarjetasCredito: 1 }),
       "¿Tiene tarjetas de crédito? Para sí, marca 1. Para no, marca 2.",
     );
-    expect(second.xml).toContain('digits="ww'); // ya no oscila a "1"
+    expect(second.xml).toContain('digits="ww2"');
     expect(second.state.attempts["tarjetasCredito"]).toBe(2);
   });
 
-  it("otras tarjetas: siempre '2' (pausa 2 s); combo fijo override sigue funcionando", () => {
+  it("otras tarjetas: repite 2; combo fijo override sigue funcionando", () => {
     const first = run(
       inQuestionnaire(),
       "¿Cuenta con otras tarjetas? Para sí, marca 1. Para no, marca 2.",
     );
-    expect(first.xml).toContain('digits="ww2"'); // 4 w = 2 s
+    expect(first.xml).toContain('digits="wwww2"');
     const second = run(
       inQuestionnaire({ otrasTarjetas: 1 }),
       "¿Cuenta con otras tarjetas? Para sí, marca 1. Para no, marca 2.",
     );
-    expect(second.xml).toContain('digits="ww2"'); // ya no oscila a "1"
+    expect(second.xml).toContain('digits="wwww2"');
     expect(second.state.attempts["otrasTarjetas"]).toBe(2);
 
+    // Con combo (llamada de reintento): usa el valor fijo del combo en ambos intentos
     const withCombo0 = run(
       { ...inQuestionnaire(), combo: { otrasTarjetas: "2" } } as Parameters<typeof run>[0],
       "¿Cuenta con otras tarjetas? Para sí, marca 1. Para no, marca 2.",
     );
-    expect(withCombo0.xml).toContain('digits="ww2"');
+    expect(withCombo0.xml).toContain('digits="wwww2"');
     const withCombo0_2nd = run(
       { ...inQuestionnaire({ otrasTarjetas: 1 }), combo: { otrasTarjetas: "2" } } as Parameters<typeof run>[0],
       "¿Cuenta con otras tarjetas? Para sí, marca 1. Para no, marca 2.",
     );
-    expect(withCombo0_2nd.xml).toContain('digits="ww2"');
+    expect(withCombo0_2nd.xml).toContain('digits="wwww2"');
   });
 
   it("otras tarjetas: también clasifica la frase real del IVR con 'adicionales'", () => {
+    // "¿Manejas tarjetas adicionales de plástico con el cual ingresaste?
+    //  Si tienes otras tarjetas, marca 1. Si no tienes otras tarjetas, marca 2."
     const first = run(
       inQuestionnaire(),
       "¿Manejas tarjetas adicionales de plástico con el cual ingresaste? Si tienes otras tarjetas, marca 1. Si no tienes otras tarjetas, marca 2.",
     );
-    expect(first.xml).toContain('digits="ww2"'); // 4 w = 2 s
+    expect(first.xml).toContain('digits="wwww2"');
     const second = run(
       inQuestionnaire({ otrasTarjetas: 1 }),
       "¿Manejas tarjetas adicionales de plástico con el cual ingresaste? Si tienes otras tarjetas, marca 1. Si no tienes otras tarjetas, marca 2.",
     );
-    expect(second.xml).toContain('digits="ww2"'); // ya no oscila a "1"
+    expect(second.xml).toContain('digits="wwww2"');
   });
 
-  it("3 intentos por llamada: al 4º ask de la misma pregunta, cuelga", () => {
+  it("2 intentos por llamada: al 3º ask de la misma pregunta, cuelga", () => {
     const r = run(
-      inQuestionnaire({ tarjetasCredito: 3 }),
+      inQuestionnaire({ tarjetasCredito: 2 }),
       "¿Tiene tarjetas de crédito?",
     );
     expect(r.xml).toContain("<Hangup");
@@ -391,6 +399,7 @@ describe("buildClaveTwiml — cuestionario", () => {
   });
 
   it("banca depende del token (1 con banca en línea, 2 sin banca)", () => {
+    // Con token (banca en línea): responde "1".
     expect(
       run(
         inQuestionnaire(),
@@ -398,6 +407,7 @@ describe("buildClaveTwiml — cuestionario", () => {
         true,
       ).xml,
     ).toContain('digits="ww1"');
+    // Sin token (sin banca en línea): responde "2".
     expect(
       run(
         inQuestionnaire(),
@@ -409,28 +419,36 @@ describe("buildClaveTwiml — cuestionario", () => {
 
   it("datos personales: responde hasta 3 veces y cuelga al cuarto rechazo", () => {
     const first = run(inQuestionnaire(), "Ingrese su fecha de nacimiento");
-      expect(first.xml).toMatch(new RegExp(`digits="w*${INPUTS.birthDate}"`));
+    expect(first.xml).toContain(`digits="w${INPUTS.birthDate}"`);
     expect(first.state.attempts["fechaNac"]).toBe(1);
+    // Segundo intento (IVR rechazó el dato y lo pide de nuevo): vuelve a enviar.
     const second = run(
       inQuestionnaire({ fechaNac: 1 }),
       "Ingrese su fecha de nacimiento",
     );
-    expect(second.xml).toContain(`digits="ww${INPUTS.birthDate}"`);
+    expect(second.xml).toContain(`digits="w${INPUTS.birthDate}"`);
     expect(second.state.attempts["fechaNac"]).toBe(2);
+    // Tercer intento: el bot de origen vuelve a enviar el mismo dato.
     const third = run(
+      inQuestionnaire({ fechaNac: 2 }),
+      "Ingrese su fecha de nacimiento",
+    );
+    expect(third.xml).toContain(`digits="w${INPUTS.birthDate}"`);
+    expect(third.state.attempts["fechaNac"]).toBe(3);
+    const fourth = run(
       inQuestionnaire({ fechaNac: 3 }),
       "Ingrese su fecha de nacimiento",
     );
-    expect(third.finished).toBe(true);
-    expect(third.state.succeeded).toBe(false);
+    expect(fourth.finished).toBe(true);
+    expect(fourth.state.succeeded).toBe(false);
   });
 
-  it("NIP: responde dos veces (dato personal)", () => {
+  it("NIP: responde hasta 3 veces (dato personal)", () => {
     const r = run(inQuestionnaire(), "Marca el NIP de tu tarjeta");
-      expect(r.xml).toMatch(new RegExp(`digits="w*${INPUTS.nip}"`));
+    expect(r.xml).toContain(`digits="w${INPUTS.nip}"`);
     expect(r.state.attempts["nip"]).toBe(1);
     const r2 = run(inQuestionnaire({ nip: 1 }), "Marca el NIP de tu tarjeta");
-    expect(r2.xml).toContain(`digits="ww${INPUTS.nip}"`);
+    expect(r2.xml).toContain(`digits="w${INPUTS.nip}"`);
     expect(r2.state.attempts["nip"]).toBe(2);
   });
 
@@ -448,16 +466,18 @@ describe("buildClaveTwiml — cuestionario", () => {
     }
     const expectedAge = computeAge(INPUTS.birthDate);
 
+    // El IVR dice "la información no es correcta" y vuelve a preguntar desde edad.
+    // El bot debe responder aunque ya haya intentado cada dato una vez.
     const ageRetry = run(inQuestionnaire({ edad: 1 }), "¿Cuál es tu edad al día de hoy?");
-      expect(ageRetry.xml).toMatch(new RegExp(`digits="w*${expectedAge}"`));
+    expect(ageRetry.xml).toContain(`digits="w${expectedAge}"`);
     expect(ageRetry.state.attempts["edad"]).toBe(2);
 
     const phoneRetry = run(inQuestionnaire({ telefono: 1 }), "Marca el número telefónico que registraste a 10 dígitos");
-    expect(phoneRetry.xml).toContain(`digits="ww${INPUTS.phone}"`);
+    expect(phoneRetry.xml).toContain(`digits="w${INPUTS.phone}"`);
     expect(phoneRetry.state.attempts["telefono"]).toBe(2);
 
     const cpRetry = run(inQuestionnaire({ cp: 1 }), "Marca tu código postal");
-    expect(cpRetry.xml).toContain(`digits="ww${INPUTS.postalCode}"`);
+    expect(cpRetry.xml).toContain(`digits="w${INPUTS.postalCode}"`);
     expect(cpRetry.state.attempts["cp"]).toBe(2);
   });
 
@@ -476,11 +496,14 @@ describe("buildClaveTwiml — cuestionario", () => {
   });
 
   it("preguntas sí/no: pausa larga si aún no se oyó la coletilla, corta si ya", () => {
+    // La escucha adaptativa cortó en el "?": todavía no hay coletilla de opciones
+    // → pausa larga para que el tono caiga DESPUÉS de "para sí/para no".
     const early = run(
       inQuestionnaire(),
       "¿En los últimos cinco días realizaste alguna compra en comercio físico?",
     );
-      expect(early.xml).toMatch(/digits="w*2"/);
+    expect(early.xml).toMatch(/digits="w{4,}2"/);
+    // Ya se oyó el prompt completo con las opciones → pausa corta (colector listo).
     const full = run(
       inQuestionnaire(),
       "¿En los últimos cinco días realizaste alguna compra en comercio físico? Para sí, marca 1. Para no, marca 2.",
@@ -488,44 +511,63 @@ describe("buildClaveTwiml — cuestionario", () => {
     expect(full.xml).toContain('digits="ww2"');
   });
 
-  it("reto de token: marca 2, un 2 por respuesta hasta oír año → envía expiry", () => {
+  it("usa pausa corta cuando Twilio transcribe las opciones con palabras", () => {
+    const spokenNumbers = run(
+      inQuestionnaire(),
+      "¿Realizaste alguna compra? Para sí marca uno, para no marca dos.",
+    );
+    expect(spokenNumbers.xml).toContain('digits="ww2"');
+
+    const phoneticSi = run(
+      inQuestionnaire(),
+      "¿Realizaste alguna compra? Para así marca uno, para no marca dos.",
+    );
+    expect(phoneticSi.xml).toContain('digits="ww2"');
+  });
+
+  it("reto de token: marca 2, envía dos tokens falsos y espera hasta oír vencimiento", () => {
     // 1er prompt del token → marca 2, activa tokenDancing.
     const first = run(
       inQuestionnaire(),
       "Para capturar tu token celular marca 2",
     );
-      expect(first.xml).toContain('<Play digits="ww2"');
+    expect(first.xml).toContain('<Play digits="w2"');
     expect(first.finished).toBe(false);
     expect(first.state.attempts["token"]).toBe(1);
     expect(first.state.tokenDancing).toBe(true);
 
-    // Baile en curso, IVR no dice "año" → manda un solo "2" (no "22").
-    const dancing = { ...inQuestionnaire({ token: 1 }), tokenDancing: true };
-    const second = run(dancing, "El número es inválido, intenta de nuevo");
-      expect(second.xml).toMatch(/digits="[Ww]*2"/);
-    expect(second.xml).not.toContain('digits="ww22"');
+    // Primer rechazo → manda el primer token falso de seis dígitos.
+    const dancing = {
+      ...inQuestionnaire({ token: 1 }),
+      tokenDancing: true,
+      tokenDancingCount: 0,
+    };
+    const second = run(dancing, "Captura el token celular");
+    const firstFake = seededDigits("tok", 3, RANDOM_TOKEN_LENGTH);
+    expect(second.xml).toContain(`digits="w${firstFake}"`);
     expect(second.state.tokenDancing).toBe(true);
+    expect(second.state.tokenDancingCount).toBe(1);
 
-    // IVR dice "año" → sale del baile, envía expiry (MMAA).
-    const third = run(
-      { ...inQuestionnaire({ token: 1 }), tokenDancing: true },
-      "Marca el mes y año de vencimiento de tu tarjeta",
+    // Segundo rechazo → manda el segundo token falso.
+    const third = run(second.state, "El número es inválido, intenta de nuevo");
+    const secondFake = seededDigits("tok", 4, RANDOM_TOKEN_LENGTH);
+    expect(third.xml).toContain(`digits="w${secondFake}"`);
+    expect(third.state.tokenDancingCount).toBe(2);
+
+    // Tras dos valores no manda más DTMF; solo espera que el IVR avance.
+    const waiting = run(third.state, "No podemos continuar sin una respuesta válida");
+    expect(waiting.xml).not.toContain("<Play");
+    expect(waiting.state.tokenDancing).toBe(true);
+
+    // IVR pide vencimiento con una cola adicional → sale y envía MMAA.
+    const expiry = run(
+      waiting.state,
+      "Marca el mes y año de vencimiento de tu tarjeta y después espera",
     );
-      expect(third.xml).toMatch(new RegExp(`digits="[Ww]*${INPUTS.expiry}"`));
-    expect(third.state.tokenDancing).toBe(false);
-    expect(third.state.attempts["vencimiento"]).toBe(1);
-    expect(third.finished).toBe(false);
-  });
-
-  it("el rechazo del token NO cuelga la llamada (no es transferencia)", () => {
-    // "No podemos continuar sin una respuesta válida" también matchea
-    // isTransferPhrase; durante el baile tiene que seguir, no colgar.
-    const dancing = { ...inQuestionnaire({ token: 1 }), tokenDancing: true };
-    const r = run(dancing, "Lo sentimos, no podemos continuar sin una respuesta válida");
-    expect(r.xml).not.toContain("<Hangup");
-    // Al oir "no podemos continuar" se sale del baile sin colgar.
-    expect(r.state.tokenDancing).toBe(false);
-    expect(r.finished).toBe(false);
+    expect(expiry.xml).toContain(`digits="ww${INPUTS.expiry}"`);
+    expect(expiry.state.tokenDancing).toBe(false);
+    expect(expiry.state.attempts["vencimiento"]).toBe(1);
+    expect(expiry.finished).toBe(false);
   });
 
   it("vencimiento y CVV se responden por lo que dice el IVR (cualquier orden)", () => {
@@ -533,17 +575,17 @@ describe("buildClaveTwiml — cuestionario", () => {
       inQuestionnaire(),
       "Marca la fecha de vencimiento de tu tarjeta, dos dígitos mes y dos año",
     );
-      expect(venc.xml).toContain(`digits="ww${INPUTS.expiry}"`);
+    expect(venc.xml).toContain(`digits="ww${INPUTS.expiry}"`);
     expect(venc.state.attempts["vencimiento"]).toBe(1);
     const cvv = run(
       inQuestionnaire(),
       "En la parte posterior de la tarjeta, marca los tres últimos números",
     );
-      expect(cvv.xml).toMatch(new RegExp(`digits="[Ww]*${INPUTS.cvv}"`));
+    expect(cvv.xml).toContain(`digits="ww${INPUTS.cvv}"`);
     expect(cvv.state.attempts["cvv"]).toBe(1);
   });
 
-  it("espera más antes de reenviar el vencimiento cuando el IVR lo rechazó", () => {
+  it("reenvía el vencimiento con la pausa corta original", () => {
     const result = run(
       inQuestionnaire({ vencimiento: 1 }),
       "La información no es correcta, marca la fecha de vencimiento dos dígitos para el mes y dos para el año",
@@ -556,6 +598,7 @@ describe("buildClaveTwiml — cuestionario", () => {
     const r = run(inQuestionnaire(), "Tu token fue usado recientemente");
     expect(r.xml).not.toContain("<Play");
     expect(r.xml).toContain("<Gather");
+    // No arranca la secuencia: el contador sigue en 0.
     expect(r.state.attempts["token"] ?? 0).toBe(0);
   });
 
@@ -564,18 +607,36 @@ describe("buildClaveTwiml — cuestionario", () => {
       inQuestionnaire(),
       "Marca el número telefónico que registraste, a diez dígitos",
     );
-      expect(r.xml).toMatch(new RegExp(`digits="w*${INPUTS.phone}"`));
+    expect(r.xml).toContain(`digits="w${INPUTS.phone}"`);
   });
 
-  it("re-solicitud de la tarjeta: reenvía la tarjeta (no la confunde con 'tarjetas de crédito')", () => {
+  it("primera solicitud de la tarjeta: restaura la pausa funcional de 3 segundos", () => {
     const r = run(
       inQuestionnaire(),
       "Captura tu número de cuenta, plástico o cliente",
     );
-    // La tarjeta usa pausa de 3 s (6 w) para esperar a que el IVR termine su
-    // prompt completo antes de abrir el colector DTMF.
-      expect(r.xml).toMatch(new RegExp(`digits="w*${INPUTS.card}"`));
+    expect(r.xml).toContain(`digits="wwwwww${INPUTS.card}"`);
     expect(r.state.attempts["card"]).toBe(1);
+  });
+
+  it("segunda solicitud de la tarjeta: reenvía una vez por posible fallo de timing", () => {
+    const r = run(
+      inQuestionnaire({ card: 1 }),
+      "Captura tu número de cuenta, plástico o cliente",
+    );
+    expect(r.xml).toContain(`digits="wwwwww${INPUTS.card}"`);
+    expect(r.state.attempts["card"]).toBe(2);
+    expect(r.finished).toBe(false);
+  });
+
+  it("tercera solicitud de la tarjeta: hace el tercer y último envío", () => {
+    const r = run(
+      inQuestionnaire({ card: 2 }),
+      "Captura tu número de cuenta, plástico o cliente",
+    );
+    expect(r.xml).toContain(`digits="wwwwww${INPUTS.card}"`);
+    expect(r.state.attempts["card"]).toBe(3);
+    expect(r.finished).toBe(false);
   });
 
   it("cuelga si el IVR rechaza el vencimiento 3 veces (tarjeta mala)", () => {
@@ -616,7 +677,8 @@ describe("buildClaveTwiml — cuestionario", () => {
       inQuestionnaire(),
       "Su clave debe contar con 6 dígitos y no debe ser igual a la anterior",
     );
-      expect(r.xml).toMatch(new RegExp(`digits="2w*${NEW_CLAVE}"`));
+    // El bot manda "2" para iniciar captura, 2 s de pausa (wwww) y luego la clave.
+    expect(r.xml).toContain(`digits="2wwww${NEW_CLAVE}"`);
     expect(r.state.phase).toBe("confirm");
     expect(r.finished).toBe(false);
   });
@@ -644,7 +706,8 @@ describe("buildClaveTwiml — confirmación", () => {
       tokenDancing: false,
     };
     const r = run(confirm, "Confirme su nueva clave");
-      expect(r.xml).toMatch(new RegExp(`digits="w*${NEW_CLAVE}"`));
+    expect(r.xml).toContain(`digits="w${NEW_CLAVE}"`);
+    // No cuelga: espera la confirmación real del IVR.
     expect(r.xml).not.toContain("<Hangup");
     expect(r.justSucceeded).toBe(false);
     expect(r.finished).toBe(false);
