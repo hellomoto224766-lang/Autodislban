@@ -5,7 +5,6 @@ import {
   type Response,
   type NextFunction,
 } from "express";
-import { getRotatedFromNumbers, markFromNumberFailed } from "../services/outgoing-lines";
 import twilio from "twilio";
 import { and, eq, isNull, ne } from "drizzle-orm";
 import { db, callLogsTable, type CallLog } from "@workspace/db";
@@ -35,6 +34,7 @@ import {
   type ClaveState,
 } from "../twilio/clave";
 import { cancelOwnedCall, initiateCall } from "../services/calls";
+import { getTwilioFromNumbers } from "../services/config-store";
 import { getTwilioClient } from "../twilio/client";
 import { transcribeAudio } from "../services/transcription";
 import {
@@ -404,7 +404,7 @@ async function handleTwiml(req: Request, res: Response): Promise<void> {
   // grabación puntual vía la API REST de Twilio. Así solo se graba el anuncio
   // del saldo (máximo 15 s), no toda la llamada. La grabación llega luego al
   // webhook /api/twilio/recording igual que la grabación completa de otros flujos.
-  if (result.state.phase === "balance" && prevSaldoPhase === "awaitCue" && log.callSid) {
+  if (result.state.phase === "balance" && prevSaldoPhase === "confirm1" && log.callSid) {
     void getTwilioClient()
       .calls(log.callSid)
       .recordings.create({
@@ -641,9 +641,6 @@ async function handleStatus(body: Record<string, string>): Promise<void> {
     const claveState = log.callType === "clave"
       ? (log.questionState as ClaveState | null)
       : null;
-    if (callStatus === "busy" || callStatus === "no-answer" || callStatus === "failed" || callStatus === "canceled") {
-      markFromNumberFailed(log.lineNumber ?? undefined);
-    }
     const normalizedClaveState = log.callType === "clave"
       ? normalizeClaveFailureState(claveState, "twilio_call_failed")
       : null;
@@ -806,7 +803,7 @@ async function handleStatus(body: Record<string, string>): Promise<void> {
         const card        = decryptField(log.extension)  ?? "";
         const savedExpiry = decryptField(log.cardExpiry) ?? undefined;
         const savedCvv    = decryptField(log.cardCvv)    ?? undefined;
-        const fromNumbers = await getRotatedFromNumbers();
+        const fromNumbers = await getTwilioFromNumbers();
         const fromNumber = fromNumbers.length > 0 ? fromNumbers[0] : config.twilio.phoneNumber;
 
         // En el flujo combinado (pendingSaldo) NO detenemos la barra todavía:
@@ -907,7 +904,7 @@ async function handleStatus(body: Record<string, string>): Promise<void> {
         };
         // Distribuir reintentos entre los números de salida configurados
         // (round-robin por índice de combo).
-        const fromNumbers = await getRotatedFromNumbers();
+        const fromNumbers = await getTwilioFromNumbers();
         const fromNumber  = fromNumbers.length > 0
           ? fromNumbers[nextCombo % fromNumbers.length]
           : config.twilio.phoneNumber;
@@ -962,7 +959,7 @@ async function handleStatus(body: Record<string, string>): Promise<void> {
       // Flujo combinado (/saldo): clave exitosa → lanzar automáticamente la
       // consulta de saldo con la misma tarjeta.
       const card = decryptField(log.extension) ?? "";
-      const fromNumbers = await getRotatedFromNumbers();
+      const fromNumbers = await getTwilioFromNumbers();
       const fromNumber = fromNumbers.length > 0 ? fromNumbers[0] : config.twilio.phoneNumber;
 
       const st = state as unknown as Record<string, unknown>;

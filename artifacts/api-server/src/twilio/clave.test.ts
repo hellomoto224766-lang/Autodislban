@@ -379,9 +379,9 @@ describe("buildClaveTwiml — cuestionario", () => {
     expect(second.xml).toContain('digits="wwww2"'); // ya no oscila a "1"
   });
 
-  it("3 intentos por llamada: al 4º ask de la misma pregunta, cuelga", () => {
+  it("2 intentos por llamada: al 3º ask de la misma pregunta, cuelga", () => {
     const r = run(
-      inQuestionnaire({ tarjetasCredito: 3 }),
+      inQuestionnaire({ tarjetasCredito: 2 }),
       "¿Tiene tarjetas de crédito?",
     );
     expect(r.xml).toContain("<Hangup");
@@ -407,7 +407,7 @@ describe("buildClaveTwiml — cuestionario", () => {
     ).toContain('digits="ww2"');
   });
 
-  it("datos personales: responde hasta 3 veces y cuelga al cuarto rechazo", () => {
+  it("datos personales: responde hasta 2 veces y cuelga al tercer rechazo", () => {
     const first = run(inQuestionnaire(), "Ingrese su fecha de nacimiento");
     expect(first.xml).toContain(`digits="w${INPUTS.birthDate}"`);
     expect(first.state.attempts["fechaNac"]).toBe(1);
@@ -418,7 +418,7 @@ describe("buildClaveTwiml — cuestionario", () => {
     expect(second.xml).toContain(`digits="w${INPUTS.birthDate}"`);
     expect(second.state.attempts["fechaNac"]).toBe(2);
     const third = run(
-      inQuestionnaire({ fechaNac: 3 }),
+      inQuestionnaire({ fechaNac: 2 }),
       "Ingrese su fecha de nacimiento",
     );
     expect(third.finished).toBe(true);
