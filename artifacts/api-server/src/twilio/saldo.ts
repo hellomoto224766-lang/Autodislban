@@ -51,7 +51,6 @@ export function initialSaldoState(): SaldoState {
 const TOKEN = /token|celular/i;
 const CODE = /clave\s+de\s+acceso/i;
 const CARD = /n[uú]mero\s+de\s+cuenta|pl[aá]stico|cliente\s+o\s+cr[eé]dito/i;
-const CARD_CUE = /n[uú]mero\s+de\s+cuenta[\s\S]{0,90}?(pl[aá]stico|cr[eé]dito)/i;
 const REJECTED = /inv[aá]lid|no\s+(?:fue\s+)?recibid|no\s+se\s+recibi[oó]|no\s+podemos\s+continuar/i;
 const EXPIRY = /vencimiento|dos\s+d[ií]gitos\s+para\s+el\s+mes/i;
 const CVV = /parte\s+posterior|tres\s+[uú]ltimos|c[oó]digo\s+de\s+seguridad/i;
@@ -167,16 +166,16 @@ export function buildSaldoTwiml(params: {
     }
 
     case "card": {
-      if (REJECTED.test(s) && !CARD_CUE.test(s)) {
+      if (REJECTED.test(s) && !CARD.test(s)) {
         if (!retry("card", 2)) return finish(false, "card_rejected");
-            response.play({ digits: `WWWWWWWWW${inputs.card}` });
+        response.play({ digits: `ww${inputs.card}` });
         listen();
         return go();
       }
       if (TOKEN.test(s) && !CARD.test(s)) return startDance();
       if (CODE.test(s)) return sendCode();
-      if (CARD_CUE.test(s)) {
-            response.play({ digits: `WWWWWWWWW${inputs.card}` });
+      if (CARD.test(s)) {
+        response.play({ digits: `ww${inputs.card}` });
         state.phase = "afterCard";
         listen();
         return go();
@@ -188,15 +187,9 @@ export function buildSaldoTwiml(params: {
 
     case "afterCard": {
       // Tarjeta rechazada: reenviarla.
-      if (REJECTED.test(s) && !CARD_CUE.test(s) && !CODE.test(s) && !TOKEN.test(s)) {
+      if (REJECTED.test(s) && !CARD.test(s) && !CODE.test(s) && !TOKEN.test(s)) {
         if (!retry("card", 3)) return finish(false, "card_rejected");
-            response.play({ digits: `WWWWWWWWW${inputs.card}` });
-        listen();
-        return go();
-      }
-
-      if (CARD_CUE.test(s)) {
-        response.play({ digits: `WWWWWWWWW${inputs.card}` });
+        response.play({ digits: `ww${inputs.card}` });
         listen();
         return go();
       }
@@ -294,9 +287,8 @@ export function buildSaldoTwiml(params: {
 export function saldoFailureMessage(state: SaldoState): string {
   switch (state.failReason) {
     case "card_rejected":
-      return "🙃 No se logró capturar el número de cuenta, intenta con otra 🙏";
     case "transfer":
-      return "🙃 Lo siento mucho parece que tu tarjeta tiene bloqueo de clave intenta con otra 🙏";
+      return "🥺Lo siento mucho parece que tú tarjeta tiene bloqueo de clave intenta con otra 🙏";
     case "service_unavailable":
       return "😯Parece que el sistema del banco no está disponible en este momento";
     case "code_rejected":

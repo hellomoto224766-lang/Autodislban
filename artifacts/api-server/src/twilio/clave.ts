@@ -272,21 +272,18 @@ export interface BuildClaveResult {
   finished: boolean;
 }
 
-const LEAD_BY_KEY: Record<string, [string, string]> = {
-  card: ["WWWWWW", "WWWWWWW"],
-  token: ["WWWWWW", "WWWWWWW"],
-  vencimiento: ["WWWWWW", "WWWWWWW"],
-  cvv: ["WWWWWW", "WWWWWWW"],
-};
-
 function playDigits(
   response: InstanceType<typeof twilio.twiml.VoiceResponse>,
   digits: string,
   key: QuestionKey | "personal" = "personal",
   attempt = 0,
 ): void {
-  const pair = LEAD_BY_KEY[key];
-  const lead = pair ? pair[attempt >= 1 ? 1 : 0] : "w";
+  const lead =
+    key === "token"
+      ? "ww"
+      : key === "vencimiento" || key === "cvv"
+        ? (attempt >= 1 ? "www" : "ww")
+        : "w";
   response.play({ digits: `${lead}${digits}` });
 }
 
@@ -524,7 +521,7 @@ export function buildClaveTwiml(params: BuildClaveParams): BuildClaveResult {
     const digits =
       key === "card" ? inputs.card : key === "vencimiento" ? inputs.expiry : inputs.cvv;
     if (key === "card") {
-      response.play({ digits: `${n > 0 ? "WWWWWWW" : "WWWWWW"}${digits}` });
+      response.play({ digits: `${n > 0 ? "wwww" : "wwwwww"}${digits}` });
     } else {
       playDigits(response, digits, key, n);
     }
