@@ -28,7 +28,7 @@ import { createHash } from "node:crypto";
      */
      timeout: 20,
      /** Pausa (s) entre tonos que se envían juntos en una misma respuesta. */
-     gapBetweenDigits: 2,
+     gapBetweenDigits: 1,
      /**
     
      * Tiempo (s) que se deja la línea abierta al final para que la contestadora
