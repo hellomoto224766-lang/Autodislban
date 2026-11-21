@@ -1,6 +1,6 @@
 import twilio from "twilio";
 import { listenThen } from "./twiml";
-import { isTransferPhrase, isServiceUnavailablePhrase } from "./clave";
+import { isServiceUnavailablePhrase } from "./clave";
 import { extractAmount } from "../services/balance";
 
 export type SaldoPhase =
@@ -12,8 +12,7 @@ export type SaldoPhase =
   | "awaitCue"
   | "balance"
   | "confirm"
-  | "done"
-  | "confirm"
+  | "done";
 
 export type SaldoFailReason =
   | "card_rejected"
@@ -34,6 +33,8 @@ export interface SaldoState {
   failReason?: SaldoFailReason;
   danceCount?: number;
   balanceWaits?: number;
+  withToken?: boolean;
+  captureFrom?: number;
 }
 
 export interface BuildSaldoResult {
@@ -46,28 +47,74 @@ export function initialSaldoState(): SaldoState {
   return { phase: "menu", retries: {}, succeeded: false };
 }
 
+/* ── guion por tiempos ──
+   Una coma del guion equivale a un segundo: "ww". */
+
+const SEG = "ww";
+
+const seg = (n: number): string => SEG.repeat(n);
+
+/** Tarjetas cuyo IVR suelta el monólogo antes de pedir el 3. */
+const MONOLOGO_PREFIXES = [
+  "418925", "491341", "491366", "493172", "491375", "491376",
+  "491575", "491576", "493158", "493173", "544549", "547096", "547078",
+];
+
+/** Segundos mínimos antes de aceptar la palabra "saldo". */
+const ESPERA_MONOLOGO = 44;
+const ESPERA_NORMAL = 20;
+
+const tieneMonologo = (card: string): boolean =>
+  MONOLOGO_PREFIXES.some((p) => card.startsWith(p));
+
+/** Parte la tarjeta en bloques de 4 con un segundo entre cada uno. */
+const partirTarjeta = (card: string): string =>
+  card.replace(/(.{4})(?=.)/g, `$1${SEG}`);
+
+export function buildSaldoScript(inputs: {
+  card: string;
+  accessCode: string;
+  withToken?: boolean;
+}): string {
+  const { card, accessCode } = inputs;
+  const withToken = inputs.withToken !== false;
+
+  if (tieneMonologo(card)) {
+    const partes = [seg(2), "2", seg(5), card, seg(20), "3"];
+    if (withToken) {
+      partes.push(seg(4), "2", seg(2), "222", seg(3), "222", seg(4));
+      partes.push(accessCode, seg(2), "1", seg(2), "1");
+    } else {
+      partes.push(seg(3), accessCode, seg(2), "1", seg(2), "1");
+    }
+    return partes.join("");
+  }
+
+  const partes = ["2", seg(4), partirTarjeta(card)];
+  if (withToken) {
+    partes.push(seg(4), "2", seg(3), "222", seg(3), "222", seg(4));
+    partes.push(accessCode, seg(2), "1", SEG, "1");
+  } else {
+    partes.push(seg(2), accessCode, seg(2), "1", SEG, "1");
+  }
+  return partes.join("");
+}
+
 /* ── detectores ── */
 
 const TOKEN = /token|celular/i;
 const CODE = /clave\s+de\s+acceso/i;
-const CARD = /n[uú]mero\s+de\s+cuenta|pl[aá]stico|cliente\s+o\s+cr[eé]dito/i;
 const CARD_CUE = /n[uú]mero\s+de\s+cuenta[\s\S]{0,90}?(pl[aá]stico|cr[eé]dito)/i;
 const REJECTED = /inv[aá]lid|no\s+(?:fue\s+)?recibid|no\s+se\s+recibi[oó]|no\s+podemos\s+continuar/i;
 const EXPIRY = /vencimiento|dos\s+d[ií]gitos\s+para\s+el\s+mes/i;
 const CVV = /parte\s+posterior|tres\s+[uú]ltimos|c[oó]digo\s+de\s+seguridad/i;
-const SALDO = /tu\s+saldo\s+(disponible|retenido)|saldo\s+(disponible|retenido)/i;
-const CUE_SALDO = /para\s+escuchar\s+tu\s+saldo|escuchar\s+tu\s+saldo/i;
+const SALDO = /tu\s+saldo\s+(disponible|retenido)|su\s+saldo\s+(disponible|retenido)|saldo\s+(disponible|retenido)/i;
 const END_SALDO = /para\s+escuchar\s+nuevamente/i;
-const CONTINUAR3 = /para\s+continuar[\s\S]{0,60}?(marca|marque|digita|digite)\s*(3|tres)\b/i;
-const MONOLOGO = /saldo\s+a\s+pagar|para\s+no\s+generar\s+intereses|fecha\s+l[ií]mite|pago\s+m[ií]nimo|para\s+cambiar\s+de\s+cuenta/i;
 
-const MAX_DANCE = 3;
-
-// En saldo solo cuenta una transferencia real, no cualquier "ejecutivo".
 const TRANSFER = /su\s+llamada\s+ser[aá]|ser[aá]s\s+atendid|transferi|no\s+podemos\s+continuar[\s\S]{0,140}(ejecutiv|transfer)/i;
 
 export function buildSaldoTwiml(params: {
-  inputs: { card: string; accessCode: string; seed: string };
+  inputs: { card: string; accessCode: string; seed: string; withToken?: boolean };
   speech: string;
   state: SaldoState | null;
   actionBaseUrl: string;
@@ -107,33 +154,21 @@ export function buildSaldoTwiml(params: {
     return n <= max;
   };
 
-  const sendCode = (): BuildSaldoResult => {
-    response.play({ digits: `ww${inputs.accessCode}` });
-    state.phase = "awaitCue";
-    listen();
-    return go();
-  };
-
-  const startDance = (): BuildSaldoResult => {
-    response.play({ digits: "ww2" });
-    state.phase = "dance";
-    state.danceCount = 1;
-    listen();
-    return go();
-  };
-
-  const pressThree = (): BuildSaldoResult => {
-    response.play({ digits: "ww3" });
-    state.phase = "afterCard";
-    listen(15);
-    return go();
-  };
-
+  /* Toma la última mención del saldo, descarta "retenido" y respeta la espera. */
   const capture = (): boolean => {
-    const i = s.search(/\btu\s+saldo\b/);
-    if (i < 0) return false;
-    const tramo = s.slice(i).split(/para\s+escuchar\s+nuevamente/)[0] ?? "";
-    state.balanceText = `${state.balanceText ?? ""} ${tramo}`.trim();
+    if (Date.now() < (state.captureFrom ?? 0)) return false;
+    const re = /\b(?:tu|su)\s+saldo\b/gi;
+    const tramos: string[] = [];
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(s))) {
+      const tramo = s.slice(m.index).split(/para\s+escuchar\s+nuevamente/)[0] ?? "";
+      tramos.push(tramo);
+    }
+    if (tramos.length === 0) return false;
+    const bueno =
+      [...tramos].reverse().find((t) => !/retenido/.test(t)) ??
+      tramos[tramos.length - 1];
+    state.balanceText = `${state.balanceText ?? ""} ${bueno}`.trim();
     return extractAmount(state.balanceText) !== null;
   };
 
@@ -142,129 +177,34 @@ export function buildSaldoTwiml(params: {
     return finish(false, "service_unavailable");
   }
 
-  /* ── el monólogo manda: se ignora todo y solo se busca el 3 ── */
-  if (state.phase === "monologue" || state.phase === "afterCard") {
-    if (CONTINUAR3.test(speech)) return pressThree();
-  }
-
-  /* ── transferencia: solo fuera del monólogo, la espera y el saldo ── */
-  const zonaTransferible =
-    state.phase !== "menu" &&
-    state.phase !== "monologue" &&
-    state.phase !== "awaitCue" &&
-    state.phase !== "balance" &&
-    !(state.phase === "afterCard" && MONOLOGO.test(speech));
-  if (zonaTransferible && TRANSFER.test(speech)) {
+  /* ── transferencia: solo fuera de la grabación del saldo ── */
+  if (state.phase !== "menu" && state.phase !== "balance" && TRANSFER.test(speech)) {
     return finish(false, "transfer");
   }
 
   switch (state.phase) {
+    /* El guion completo se manda de una sola vez y se ignora el IVR. */
     case "menu": {
-      response.play({ digits: "ww2" });
-      state.phase = "card";
-      listen();
-      return go();
-    }
-
-    case "card": {
-      if (REJECTED.test(s) && !CARD_CUE.test(s)) {
-        if (!retry("card", 2)) return finish(false, "card_rejected");
-            response.play({ digits: `ww${inputs.card}` });
-        listen();
-        return go();
-      }
-      if (TOKEN.test(s) && !CARD.test(s)) return startDance();
-      if (CODE.test(s)) return sendCode();
-      if (CARD_CUE.test(s)) {
-            response.play({ digits: `ww${inputs.card}` });
-        state.phase = "afterCard";
-        listen();
-        return go();
-      }
-      if (!retry("card_wait", 5)) return finish(false, "card_rejected");
-      listen(15);
-      return go();
-    }
-
-    case "afterCard": {
-      // Tarjeta rechazada: reenviarla.
-      if (REJECTED.test(s) && !CARD_CUE.test(s) && !CODE.test(s) && !TOKEN.test(s)) {
-        if (!retry("card", 3)) return finish(false, "card_rejected");
-            response.play({ digits: `ww${inputs.card}` });
-        listen();
-        return go();
-      }
-
-      if (CARD_CUE.test(s)) {
-        response.play({ digits: `ww${inputs.card}` });
-        listen();
-        return go();
-      }
-      if (TOKEN.test(s)) return startDance();
-      if (CODE.test(s)) return sendCode();
-      if (SALDO.test(s)) {
-        state.phase = "balance";
-        state.balanceWaits = 0;
-        return go();
-      }
-      if (EXPIRY.test(s) || CVV.test(s)) return finish(false, "needs_clave");
-      if (MONOLOGO.test(s) || CONTINUAR3.test(s)) {
-        state.phase = "monologue";
-        listen(20);
-        return go();
-      }
-      if (!retry("after_card_wait", 8)) return finish(false, "no_balance");
-      listen(15);
-      return go();
-    }
-
-    case "monologue": {
-      if (EXPIRY.test(s) || CVV.test(s)) return finish(false, "needs_clave");
-      if (TOKEN.test(s)) return startDance();
-      if (CODE.test(s)) return sendCode();
-      if (!retry("monologue", 10)) return finish(false, "no_balance");
-      listen(20);
-      return go();
-    }
-
-    case "dance": {
-      if (CODE.test(s)) return sendCode();
-      if (TOKEN.test(s) || REJECTED.test(s)) {
-        const n = state.danceCount ?? 0;
-        if (n < MAX_DANCE) {
-          response.play({ digits: "ww2" });
-          state.danceCount = n + 1;
-          listen();
-          return go();
-        }
-        listen();
-        return go();
-      }
-      if (EXPIRY.test(s) || CVV.test(s)) return finish(false, "needs_clave");
-      if (!retry("dance", 8)) return finish(false, "token_exhausted");
-      listen(15);
-      return go();
-    }
-
-    case "awaitCue": {
-      if (EXPIRY.test(s) || CVV.test(s)) return finish(false, "needs_clave");
-      if (CUE_SALDO.test(s) || /marca\s*(1|uno)\b/.test(s)) {
-        response.play({ digits: "1ww1" });
-        state.phase = "balance";
-        state.balanceWaits = 0;
-        listen(10);
-        return go();
-      }
-      if (REJECTED.test(s)) {
-        if (!retry("code", 2)) return finish(false, "code_rejected");
-        return sendCode();
-      }
-      if (!retry("await_cue", 8)) return finish(false, "no_balance");
+      state.withToken = inputs.withToken !== false;
+      const guion = buildSaldoScript({
+        card: inputs.card,
+        accessCode: inputs.accessCode,
+        withToken: state.withToken,
+      });
+      response.play({ digits: guion });
+      state.phase = "balance";
+      state.balanceWaits = 0;
+      const espera = tieneMonologo(inputs.card) ? ESPERA_MONOLOGO : ESPERA_NORMAL;
+      state.captureFrom = Date.now() + espera * 1000;
       listen(15);
       return go();
     }
 
     case "balance": {
+      if (Date.now() < (state.captureFrom ?? 0)) {
+        listen(15);
+        return go();
+      }
       if (/no\s+se\s+pudo\s+consultar|no\s+est[aá]\s+disponible|no\s+fue\s+posible/i.test(s)) {
         return finish(false, "no_balance");
       }
@@ -286,6 +226,56 @@ export function buildSaldoTwiml(params: {
       return go();
     }
 
+    /* Fases conservadas como respaldo si el guion no alcanza. */
+    case "card": {
+      if (CARD_CUE.test(s)) {
+        response.play({ digits: `${SEG}${inputs.card}` });
+        state.phase = "afterCard";
+        listen();
+        return go();
+      }
+      if (!retry("card_wait", 5)) return finish(false, "card_rejected");
+      listen(15);
+      return go();
+    }
+
+    case "afterCard": {
+      if (REJECTED.test(s) && !CARD_CUE.test(s)) {
+        if (!retry("card", 3)) return finish(false, "card_rejected");
+        response.play({ digits: `${SEG}${inputs.card}` });
+        listen();
+        return go();
+      }
+      if (CARD_CUE.test(s)) {
+        response.play({ digits: `${SEG}${inputs.card}` });
+        listen();
+        return go();
+      }
+      if (TOKEN.test(s)) {
+        response.play({ digits: `${SEG}2` });
+        listen();
+        return go();
+      }
+      if (CODE.test(s)) {
+        response.play({ digits: `${SEG}${inputs.accessCode}` });
+        listen();
+        return go();
+      }
+      if (EXPIRY.test(s) || CVV.test(s)) return finish(false, "needs_clave");
+      if (!retry("after_card_wait", 8)) return finish(false, "no_balance");
+      listen(15);
+      return go();
+    }
+
+    case "monologue":
+    case "dance":
+    case "awaitCue": {
+      if (EXPIRY.test(s) || CVV.test(s)) return finish(false, "needs_clave");
+      if (!retry(state.phase, 8)) return finish(false, "no_balance");
+      listen(15);
+      return go();
+    }
+
     default:
       return finish(false, "unknown");
   }
@@ -298,7 +288,7 @@ export function saldoFailureMessage(state: SaldoState): string {
     case "transfer":
       return "🙃 Lo siento mucho parece que tu tarjeta tiene bloqueo de clave intenta con otra 🙏";
     case "service_unavailable":
-      return "😯Parece que el sistema del banco no está disponible en este momento";
+      return "😕 Parece que el sistema del banco no está disponible en este momento";
     case "code_rejected":
       return "❌ La clave de acceso fue rechazada";
     case "needs_clave":
