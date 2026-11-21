@@ -30,7 +30,7 @@ function count(xml: string, re: RegExp): number {
   return (xml.match(re) ?? []).length;
 }
 
-describe.skip("buildStepTwiml - paso 0 (llamada recién conectada)", () => {
+describe("buildStepTwiml - paso 0 (llamada recién conectada)", () => {
   // Confirmado en una llamada real: no hace falta esperar a que termine el
   // saludo para marcar el 2 — el colector de tonos del menú principal ya está
   // armado desde que conecta la llamada.
@@ -49,7 +49,7 @@ describe.skip("buildStepTwiml - paso 0 (llamada recién conectada)", () => {
   });
 });
 
-describe.skip("buildStepTwiml - envía la respuesta tras escuchar", () => {
+describe("buildStepTwiml - envía la respuesta tras escuchar", () => {
 
   it("paso 1: marca la extensión con pausa previa y escucha la reacción del IVR", () => {
     const xml = build({ step: 1 });
@@ -89,7 +89,7 @@ describe.skip("buildStepTwiml - envía la respuesta tras escuchar", () => {
   });
 });
 
-describe.skip("buildStepTwiml - colgar si la contestadora dice inválido", () => {
+describe("buildStepTwiml - colgar si la contestadora dice inválido", () => {
   it("cuelga cuando el SpeechResult dice inválido, sin enviar más tonos", () => {
     const xml = build({
       step: 2,
@@ -111,7 +111,7 @@ describe.skip("buildStepTwiml - colgar si la contestadora dice inválido", () =>
   });
 });
 
-describe.skip("buildStepTwiml - final de la secuencia", () => {
+describe("buildStepTwiml - final de la secuencia", () => {
   it("tras la última respuesta manda los dos '1' juntos (sin escucha entre ambos), deja la línea abierta para grabar y cuelga", () => {
     // Sin token: [3, ext, clave, "1,1"] → último índice = 3.
     const xml = build({ step: 3, includeToken: false, speechResult: "ok" });
@@ -129,7 +129,7 @@ describe.skip("buildStepTwiml - final de la secuencia", () => {
   });
 });
 
-describe.skip("accessCodeStepIndex - índice del paso de la clave de acceso", () => {
+describe("accessCodeStepIndex - índice del paso de la clave de acceso", () => {
   it("con token, es el paso 5 (tras el baile de token)", () => {
     expect(accessCodeStepIndex(true)).toBe(5);
   });
@@ -139,7 +139,7 @@ describe.skip("accessCodeStepIndex - índice del paso de la clave de acceso", ()
   });
 });
 
-describe.skip("buildHoldTwiml - espera pasiva a un código en vivo", () => {
+describe("buildHoldTwiml - espera pasiva a un código en vivo", () => {
   it("pausa y redirige a la misma URL sin mandar tonos ni escuchar voz", () => {
     const xml = buildHoldTwiml(`${BASE}&hold=1&hold_step=5`, 5);
     expect(xml).toContain('<Pause length="5"');
@@ -151,7 +151,7 @@ describe.skip("buildHoldTwiml - espera pasiva a un código en vivo", () => {
   });
 });
 
-describe.skip("buildResponses - orden de las respuestas", () => {
+describe("buildResponses - orden de las respuestas", () => {
   it("sin token: 2 → número → clave → 1,1 (los dos '1' van juntos, sin escucha entre ambos)", () => {
     expect(buildResponses(EXTENSION, ACCESS_CODE, false, "s")).toEqual([
       ["2"],
@@ -187,7 +187,7 @@ describe.skip("buildResponses - orden de las respuestas", () => {
   });
 });
 
-describe.skip("buildStepTwiml - speechTimeout numérico override (saldo Banorte)", () => {
+describe("buildStepTwiml - speechTimeout numérico override (saldo Banorte)", () => {
   // El saludo de saldo SÍ tiene el menú principal completo (marca 1 al 8), pero
   // es un monólogo largo con pausas cortas entre frases, así que este flujo
   // pisa el speechTimeout con un número de segundos en vez de "auto".
@@ -204,7 +204,7 @@ describe.skip("buildStepTwiml - speechTimeout numérico override (saldo Banorte)
   });
 });
 
-describe.skip("isInvalidSpeech", () => {
+describe("isInvalidSpeech", () => {
   it.each([
     "Tu número de cuenta es inválido.",
     "numero invalido",
@@ -221,7 +221,7 @@ describe.skip("isInvalidSpeech", () => {
   );
 });
 
-describe.skip("parseStep", () => {
+describe("parseStep", () => {
   it("devuelve null cuando falta o es inválido", () => {
     expect(parseStep(undefined)).toBeNull();
     expect(parseStep("")).toBeNull();

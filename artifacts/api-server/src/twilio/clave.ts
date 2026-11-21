@@ -526,7 +526,7 @@ export function buildClavePrefix(_inputs: ClaveInputs): ClavePrefix {
   //   paso 1 → "2"  (menú: "para obtener o cambiar tu clave, marca 2")
   //   → questionnaire  (la tarjeta llega por classifyQuestion → "card")
   return {
-    responses: ["2", "1"],
+    responses: ["5", "2"],
     ignoreInvalid: new Set<number>(),
   };
 }
@@ -683,7 +683,6 @@ export function buildClaveTwiml(params: BuildClaveParams): BuildClaveResult {
   if (state.phase === "greeting") {
     state.phase = "prefix";
     state.prefixStep = 0;
-    playDigits(response, "5");
     return keepListening();
   }
 
