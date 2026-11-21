@@ -159,7 +159,7 @@ export function buildSaldoTwiml(params: {
 
   switch (state.phase) {
     case "menu": {
-      response.play({ digits: "www2" });
+      response.play({ digits: "2" });
       state.phase = "card";
       listen();
       return go();
