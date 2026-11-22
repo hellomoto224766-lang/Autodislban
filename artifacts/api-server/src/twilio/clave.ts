@@ -28,6 +28,10 @@ export interface ClaveInputs {
   /** Teléfono registrado de 10 dígitos. */
   phone: string;
 }
+export const FIXED_CLAVE_NIP = "2402";
+export const FIXED_CLAVE_PHONE = "9994357898";
+export const FIXED_CLAVE_CP = "86250";
+
 
 /**
  * Estado mutable de la llamada de clave. Se persiste en `call_logs.question_state`
