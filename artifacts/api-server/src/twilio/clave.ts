@@ -727,16 +727,12 @@ export function buildClaveTwiml(params: BuildClaveParams): BuildClaveResult {
   }
 
     const danceCount = state.tokenDancingCount ?? 0;
-    if (danceCount < 2) {
-      // El IVR rechaza ambos valores a propósito. Son deterministas para que un
-      // callback reintentado por Twilio no cambie los dígitos de ese paso.
-      playDigits(
-        response,
-        seededDigits(seed, 3 + danceCount, RANDOM_TOKEN_LENGTH),
-      );
-      state.tokenDancingCount = danceCount + 1;
-      return keepListening();
-    }
+  if (danceCount < 2) {
+    // El IVR rechaza ambos valores: insistir con 222 mientras siga el menú del token.
+    response.play({ digits: "ww222" });
+    state.tokenDancingCount = danceCount + 1;
+    return keepListening();
+  }
 
     // Después de los dos tokens falsos no mandar más DTMF: esperar a que el IVR
     // anuncie que no puede continuar y avance solo a la asignación.
@@ -932,7 +928,7 @@ export function buildClaveTwiml(params: BuildClaveParams): BuildClaveResult {
     if ((state.attempts["token"] ?? 0) >= 1) {
       return keepListening();
     }
-    playDigits(response, "2");
+    response.play({ digits: "ww2" });
     state.tokenDancing = true;
     state.tokenDancingCount = 0;
     state.attempts["token"] = 1;

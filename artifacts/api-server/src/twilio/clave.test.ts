@@ -498,7 +498,7 @@ describe("buildClaveTwiml — cuestionario", () => {
       inQuestionnaire(),
       "Para capturar tu token celular marca 2",
     );
-    expect(first.xml).toContain('<Play digits="w2"');
+    expect(first.xml).toContain('<Play digits="ww2"');
     expect(first.finished).toBe(false);
     expect(first.state.attempts["token"]).toBe(1);
     expect(first.state.tokenDancing).toBe(true);
