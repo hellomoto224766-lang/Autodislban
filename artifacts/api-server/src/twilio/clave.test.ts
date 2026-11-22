@@ -244,11 +244,16 @@ describe("buildClavePrefix", () => {
 });
 
 describe("buildClaveTwiml — prefijo", () => {
-  it("greeting escucha y pasa a prefix", () => {
+  it("greeting marca 5, 2 y tarjeta, y pasa a questionnaire", () => {
     const r = run(null, "");
     expect(r.xml).toContain("<Gather");
-    expect(r.state.phase).toBe("prefix");
-    expect(r.state.prefixStep).toBe(0);
+    expect(r.xml).toContain('digits="ww5"');
+    expect(r.xml).toContain('digits="ww2"');
+    expect(r.xml).toContain('digits="' + "w".repeat(9));
+    expect(r.state.phase).toBe("questionnaire");
+    expect(r.state.prefixStep).toBe(2);
+    expect(r.state.attempts.card).toBe(1);
+    expect(r.state.lastKey).toBe("card");
     expect(r.finished).toBe(false);
   });
 
@@ -307,13 +312,13 @@ describe("buildClaveTwiml — cuestionario", () => {
       inQuestionnaire(),
       "¿Cuántos retiros ha hecho en los últimos 5 días?",
     );
-    expect(r.xml).toContain('digits="ww0"');
+    expect(r.xml).toContain('digits="wwwwwww0"');
     expect(r.state.attempts["retiros"]).toBe(1);
     const second = run(
       inQuestionnaire({ retiros: 1 }),
       "¿Cuántos retiros ha hecho en los últimos 5 días?",
     );
-    expect(second.xml).toContain('digits="ww0"');
+    expect(second.xml).toContain('digits="wwwwwww0"');
   });
 
   it("cuántas tarjetas: siempre '0' en ambos intentos (sin combo)", () => {

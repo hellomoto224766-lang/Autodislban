@@ -271,13 +271,15 @@ describe("GET /api/twilio/twiml", () => {
     expect(p.balanceText).toContain("255");
   });
 
-  it("el saludo del flujo de clave persiste el estado en fase prefix", async () => {
+  it("al contestar marca 5, 2 y la tarjeta, y pasa a questionnaire", async () => {
     const token = "clave-greeting";
+    const card = "4111111111111111";
+
     mockRows = [
       {
         id: 101,
         chatId: "555",
-        extension: "4111111111111111",
+        extension: card,
         includeToken: false,
         callToken: token,
         callType: "clave",
@@ -291,15 +293,30 @@ describe("GET /api/twilio/twiml", () => {
     ];
 
     const res = await fetch(`${baseUrl}/api/twilio/twiml?t=${token}`);
+    const body = await res.text();
+
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toContain("text/xml");
 
-    // El saludo solo escucha; persiste el estado pero aún no notifica ni completa.
+    expect(body).toContain(`<Play digits="${"w".repeat(2)}5"`);
+    expect(body).toContain(`<Play digits="${"w".repeat(2)}2"`);
+    expect(body).toContain(`<Play digits="${"w".repeat(9)}${card}"`);
+
     expect(mockUpdateCalls).toHaveLength(1);
+
     const persisted = mockUpdateCalls[0]!;
-    expect((persisted["questionState"] as { phase: string }).phase).toBe(
-      "prefix",
-    );
+    const questionState = persisted["questionState"] as {
+      phase: string;
+      prefixStep: number;
+      attempts: Record<string, number>;
+      lastKey: string;
+    };
+
+    expect(questionState.phase).toBe("questionnaire");
+    expect(questionState.prefixStep).toBe(2);
+    expect(questionState.attempts.card).toBe(1);
+    expect(questionState.lastKey).toBe("card");
+
     expect(persisted["status"]).toBeUndefined();
     expect(vi.mocked(bot.telegram.sendMessage)).not.toHaveBeenCalled();
   });
