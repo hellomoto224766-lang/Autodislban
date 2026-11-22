@@ -635,12 +635,12 @@ function playOptionDigits(
   speechResult: string,
 ): void {
   if (key === "otrasTarjetas") {
-    response.play({ digits: `wwww${digits}` });
+    response.play({ digits: `ww${digits}` });
     return;
   }
   const heardOptions = OPTION_CUE.test((speechResult ?? "").toLowerCase());
   const waitTail = YESNO_KEYS.has(key) && !heardOptions;
-  const lead = waitTail ? "wwwwwww" : "ww";
+  const lead = waitTail ? "ww" : "w";
   response.play({ digits: `${lead}${digits}` });
 }
 
@@ -685,8 +685,19 @@ export function buildClaveTwiml(params: BuildClaveParams): BuildClaveResult {
 
   // GREETING: escuchar el saludo/menú antes de empezar el prefijo.
   if (state.phase === "greeting") {
-    state.phase = "prefix";
-    state.prefixStep = 0;
+    // 1 segundo de espera y marca 5.
+    response.play({ digits: `${"w".repeat(2)}5` });
+
+    // 1 segundo de espera y marca 2.
+    response.play({ digits: `${"w".repeat(2)}2` });
+
+    // 4.5 segundos de espera y marca la tarjeta.
+    response.play({ digits: `${"w".repeat(9)}${inputs.card}` });
+
+    state.phase = "questionnaire";
+    state.prefixStep = 2;
+    state.attempts.card = 1;
+
     return keepListening();
   }
 
@@ -706,6 +717,15 @@ export function buildClaveTwiml(params: BuildClaveParams): BuildClaveResult {
       state.attempts["vencimiento"] = (state.attempts["vencimiento"] ?? 0) + 1;
       return keepListening();
     }
+  // El IVR ya avisó que no puede continuar sin una respuesta:
+  // dejar de mandar tokens falsos y continuar con la asignación.
+  if (/no\s+podemos\s+continuar\s+sin\s+una\s+respuesta|respuesta\s+v[aá]lida/i.test(s)) {
+    state.tokenDancing = false;
+    state.tokenDancingCount = 0;
+    state.attempts.token = Math.max(state.attempts.token ?? 0, 2);
+    return keepListening();
+  }
+
     const danceCount = state.tokenDancingCount ?? 0;
     if (danceCount < 2) {
       // El IVR rechaza ambos valores a propósito. Son deterministas para que un
@@ -735,7 +755,10 @@ export function buildClaveTwiml(params: BuildClaveParams): BuildClaveResult {
   // Se excluye el paso 0 del prefijo porque ahí la voz es el menú principal, que
   // suele listar la opción "para hablar con un ejecutivo…" sin ser transferencia.
   const isMainMenu = state.phase === "prefix" && state.prefixStep === 0;
-  if (!isMainMenu && isTransferPhrase(speechResult)) {
+  if (
+    !isMainMenu &&
+    /su\s+llamada\s+ser[aá]|ser[aá]s\s+atendid|transferi|no\s+podemos\s+continuar[\s\S]{0,140}(?:ejecutiv|transfer)/i.test(speechResult)
+  ) {
     if (isServiceUnavailablePhrase(speechResult)) {
       state.failReason = "service_unavailable";
       state.failPhrase = speechResult.slice(0, 200).trim();
@@ -938,7 +961,7 @@ export function buildClaveTwiml(params: BuildClaveParams): BuildClaveResult {
       // La escucha adaptativa puede cortar antes de que el banco termine el
       // prompt. La copia original funcional esperaba 3 s para que su colector
       // DTMF estuviera abierto antes de enviar los 16 dígitos.
-      response.play({ digits: `wwwwww${digits}` });
+      response.play({ digits: `ww${digits}` });
     } else {
       // Vencimiento y CVV usan la espera original de 1 s.
       response.play({ digits: `ww${digits}` });
