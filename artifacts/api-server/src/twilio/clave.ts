@@ -132,7 +132,7 @@ export function classifyQuestion(speech: string): QuestionKey | null {
   if (/\bedad\b/.test(s)) return "edad";
   if (/retiro/.test(s)) return "retiros";
   if (/\bnip\b|\bnid\b|\bnick\b|\bmip\b/.test(s)) return "nip";
-  if (/n[uú]mero\s+de\s+cuenta|captura.*(n[uú]mero|pl[aá]stico|tarjeta)/.test(s)) return "card";
+  if (/n[uú]mero\s+de\s+cuenta|captura.*(n[uú]mero|pl[aá]stico|tarjeta|pl[aá]stico|tarjeta)/.test(s)) return "card";
   if (/banca|banco\s+en\s+l[ií]nea/.test(s)) return "banca";
   if (/tarjeta[s]?\s+de\s+cr[eé]dito/.test(s)) return "tarjetasCredito";
   if (/compra|consumo/.test(s)) return "compra";
