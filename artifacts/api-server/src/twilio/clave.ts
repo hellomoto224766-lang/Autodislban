@@ -193,7 +193,7 @@ export const MAX_QUESTION_CALLBACKS = 40;
  * agrega retraso y hace que los tonos lleguen después de que el banco cierre el
  * colector.
  */
-const QUESTIONNAIRE_SPEECH_TIMEOUT: "auto" = "auto";
+const QUESTIONNAIRE_SPEECH_TIMEOUT = 3;
 
 /** Preguntas / prompts que el flujo puede recibir, en orden impredecible. */
 export type QuestionKey =
@@ -272,6 +272,22 @@ const OPTION_ANSWERS: Record<
 export function classifyQuestion(speech: string): QuestionKey | null {
   const s = (speech ?? "").toLowerCase();
   if (!s.trim()) return null;
+  const fechaIntro = /fecha\s+de\s+nacimiento/i.test(speechResult);
+
+  if (
+    key === "fechaNac" &&
+    (state.attempts.fechaNac ?? 0) === 0 &&
+    fechaIntro &&
+    !/d[ií]a|mes|a[nñ]o/i.test(speechResult)
+  ) {
+    state.attempts.fechaNac = 1;
+    return keepListening(3);
+  }
+
+  if (!isPromptComplete(key, speechResult)) {
+    return keepListening(3);
+  }
+
   // Reto de token celular (aparece de forma intermitente): "genera tu token
   // celular / ingresa el código de tu token". Se detecta por la palabra "token".
   if (/token/.test(s)) return "token";
@@ -653,6 +669,25 @@ function playOptionDigits(
  * Genera el TwiML de UN callback del flujo de clave y el nuevo estado a guardar.
  * La ruta persiste `result.state` antes de responder.
  */
+const PROMPT_END: Partial<Record<QuestionKey, RegExp>> = {
+  token: /dispositivo|celular|token/i,
+  card: /d[eé]bito|cr[eé]dito|16\s+d[ií]gitos|pl[aá]stico|tarjeta/i,
+  vencimiento: /mes\s+y\s+a[nñ]o|mes.*a[nñ]o/i,
+  cvv: /tres\s+(?:[uú]ltimos|d[ií]gitos)|parte\s+posterior|c[oó]digo\s+de\s+seguridad/i,
+  cp: /cinco\s+d[ií]gitos|c[oó]digo\s+postal/i,
+  telefono: /(?:10|diez)\s+d[ií]gitos|tel[eé]fono/i,
+  nip: /cuatro\s+d[ií]gitos|nip/i,
+  fechaNac: /d[ií]a|mes|a[nñ]o/i,
+  cuantasTarjetas: /cu[aá]ntas\s+tarjetas|n[uú]mero\s+de\s+tarjetas/i,
+};
+
+function isPromptComplete(key: QuestionKey, speech: string): boolean {
+  if (YESNO_KEYS.has(key)) {
+    return OPTION_CUE.test(speech) || /marca\s*(?:1|uno|2|dos)\b/i.test(speech);
+  }
+  return PROMPT_END[key]?.test(speech) ?? true;
+}
+
 export function buildClaveTwiml(params: BuildClaveParams): BuildClaveResult {
   const { inputs, includeToken, newClave, speechResult, actionBaseUrl, seed } =
     params;
