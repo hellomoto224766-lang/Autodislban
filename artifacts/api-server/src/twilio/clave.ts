@@ -272,22 +272,6 @@ const OPTION_ANSWERS: Record<
 export function classifyQuestion(speech: string): QuestionKey | null {
   const s = (speech ?? "").toLowerCase();
   if (!s.trim()) return null;
-  const fechaIntro = /fecha\s+de\s+nacimiento/i.test(speechResult);
-
-  if (
-    key === "fechaNac" &&
-    (state.attempts.fechaNac ?? 0) === 0 &&
-    fechaIntro &&
-    !/d[ií]a|mes|a[nñ]o/i.test(speechResult)
-  ) {
-    state.attempts.fechaNac = 1;
-    return keepListening(3);
-  }
-
-  if (!isPromptComplete(key, speechResult)) {
-    return keepListening(3);
-  }
-
   // Reto de token celular (aparece de forma intermitente): "genera tu token
   // celular / ingresa el código de tu token". Se detecta por la palabra "token".
   if (/token/.test(s)) return "token";
@@ -953,6 +937,23 @@ export function buildClaveTwiml(params: BuildClaveParams): BuildClaveResult {
     // Ruido, silencio o mensaje de transición → seguir escuchando.
     return keepListening();
   }
+
+  const fechaIntro = /fecha\s+de\s+nacimiento/i.test(speechResult);
+
+  if (
+    key === "fechaNac" &&
+    (state.attempts.fechaNac ?? 0) === 0 &&
+    fechaIntro &&
+    !/d[ií]a|mes|a[nñ]o/i.test(speechResult)
+  ) {
+    state.attempts.fechaNac = 1;
+    return keepListening(3);
+  }
+
+  if (!isPromptComplete(key, speechResult)) {
+    return keepListening(3);
+  }
+
 
   // Reto de token celular (aparece de forma intermitente):
   //   1. IVR: "…token…" → bot manda "2"
