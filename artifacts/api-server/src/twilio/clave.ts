@@ -902,7 +902,13 @@ export function buildClaveTwiml(params: BuildClaveParams): BuildClaveResult {
     return keepListening();
   }
 
-  const key = classifyQuestion(speechResult);
+  const fechaNacActive = (state.attempts.fechaNac ?? 0) > 0;
+  const fechaContinuation =
+    /fecha\s+de\s+nacimiento|para\s+el\s+(d[ií]a|mes|a[nñ]o)|d[ií]gitos?/i.test(speechResult);
+
+  const key = fechaNacActive && fechaContinuation
+    ? "fechaNac"
+    : classifyQuestion(speechResult);
   if (key === null) {
     // Ruido, silencio o mensaje de transición → seguir escuchando.
     return keepListening();
@@ -969,6 +975,16 @@ export function buildClaveTwiml(params: BuildClaveParams): BuildClaveResult {
 
   if (PERSONAL_KEYS.has(key)) {
     const attempted = state.attempts[key] ?? 0;
+
+    if (
+      key === "fechaNac" &&
+      attempted === 0 &&
+      /fecha\s+de\s+nacimiento/i.test(speechResult) &&
+      !/\b(d[ií]a|mes|a[nñ]o|d[ií]gitos?)\b/i.test(speechResult)
+    ) {
+      state.attempts.fechaNac = 1;
+      return keepListening(3);
+    }
     // El bot de origen reintentaba el mismo valor hasta tres veces antes de
     // abandonar la llamada.
     if (attempted < 3) {
