@@ -638,7 +638,7 @@ function playOptionDigits(
     response.play({ digits: `ww${digits}` });
     return;
   }
-  if (key === "compra" || key === "otraCompra") {
+  if (["compra", "otraCompra", "automotriz", "hipotecario", "banca"].includes(key)) {
     response.play({ digits: `wwww${digits}` });
     return;
   }
