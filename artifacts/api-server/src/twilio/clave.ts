@@ -909,7 +909,7 @@ export function buildClaveTwiml(params: BuildClaveParams): BuildClaveResult {
 
   const fechaNacActive = (state.attempts.fechaNac ?? 0) > 0;
   const fechaContinuation =
-    /fecha\s+de\s+nacimiento|para\s+el\s+(d[ií]a|mes|a[nñ]o)|d[ií]gitos?/i.test(speechResult);
+    /fecha\s+de\s+nacimiento|para\s+el\s+(d[ií]a|mes|a[nñ]o)/i.test(speechResult);
 
   const key = fechaNacActive && fechaContinuation
     ? "fechaNac"
