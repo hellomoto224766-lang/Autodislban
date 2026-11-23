@@ -947,6 +947,7 @@ export function buildClaveTwiml(params: BuildClaveParams): BuildClaveResult {
         : "question_attempts_exhausted";
       return finish(false);
     }
+      const attempt = state.attempts[key] ?? 0;
     const digits =
       key === "card"
         ? inputs.card
@@ -957,12 +958,12 @@ export function buildClaveTwiml(params: BuildClaveParams): BuildClaveResult {
       // La escucha adaptativa puede cortar antes de que el banco termine el
       // prompt. La copia original funcional esperaba 3 s para que su colector
       // DTMF estuviera abierto antes de enviar los 16 dígitos.
-      response.play({ digits: `ww${digits}` });
+      response.play({ digits: `${attempt === 0 ? "wwwwww" : "wwww"}${digits}` });
     } else {
       // Vencimiento y CVV usan la espera original de 1 s.
       response.play({ digits: `ww${digits}` });
     }
-    state.attempts[key] = n + 1;
+    state.attempts[key] = attempt + 1;
     return keepListening();
   }
 
