@@ -638,6 +638,11 @@ function playOptionDigits(
     response.play({ digits: `ww${digits}` });
     return;
   }
+  if (key === "compra" || key === "otraCompra") {
+    response.play({ digits: `wwww${digits}` });
+    return;
+  }
+
   const heardOptions = OPTION_CUE.test((speechResult ?? "").toLowerCase());
   const waitTail = YESNO_KEYS.has(key) && !heardOptions;
   const lead = waitTail ? "ww" : "w";
@@ -1039,7 +1044,7 @@ export function buildClaveTwiml(params: BuildClaveParams): BuildClaveResult {
     return keepListening();
   }
 
-  if (attempt >= 2) {
+  if (attempt >= 3) {
     state.failReason = "question_attempts_exhausted";
     return finish(false);
   }
