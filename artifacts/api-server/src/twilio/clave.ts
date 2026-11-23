@@ -691,12 +691,12 @@ export function buildClaveTwiml(params: BuildClaveParams): BuildClaveResult {
     // 1 segundo de espera y marca 2.
     response.play({ digits: `${"w".repeat(2)}2` });
 
-    // 4.5 segundos de espera y marca la tarjeta.
-    response.play({ digits: `${"w".repeat(9)}${inputs.card}` });
+    // 5 segundos después del 2 antes de empezar a escuchar.
+    response.pause({ length: 5 });
 
     state.phase = "questionnaire";
     state.prefixStep = 2;
-    state.attempts.card = 1;
+    state.attempts.card = 0;
 
     return keepListening();
   }
